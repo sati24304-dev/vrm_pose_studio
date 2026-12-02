@@ -124,7 +124,7 @@ const controls=new TrackballControls(camera,renderer.domElement);
 controls.rotateSpeed=3.2;controls.zoomSpeed=1.2;controls.panSpeed=.8;controls.dynamicDampingFactor=.15;
 scene.add(new THREE.AmbientLight(0xffffff,1.1));
 const dl=new THREE.DirectionalLight(0xffffff,1.6);dl.position.set(1.5,2.5,3);scene.add(dl);
-let vrm=null,restHips=null,TMrest=.5,torsoRef=300;   // torsoRef: 骨格の胴の長さ(px)＝尺度の基準
+let vrm=null,restHips=null,torsoRef=300;   // torsoRef: 骨格の胴の長さ(px)＝尺度の基準
 
 let camD=3,camC=new V(0,1,0);
 function fitCamera(){
@@ -163,9 +163,6 @@ async function loadVRM(file){
     vrm=m;scene.add(m.scene);fitCamera();$('#hint').style.display='none';
     status(`読込完了: ${file.name}（VRM ${m.meta.metaVersion==='0'?'0.x':'1.0'}）`);
     restHips=m.humanoid.getNormalizedBoneNode('hips').position.clone();
-    {const Q0=frameQ(m.humanoid),g=n=>physNode(m.humanoid,Q0,n);
-     const a=g('leftUpperArm'),b2=g('rightUpperArm'),c=g('leftUpperLeg'),d=g('rightUpperLeg');
-     if(a&&b2&&c&&d)TMrest=Math.max(.1,a.p.clone().add(b2.p).multiplyScalar(.5).distanceTo(c.p.clone().add(d.p).multiplyScalar(.5)))}
     buildPanel();buildBones();$('#bp').style.display='block';applyPose();
   }catch(e){console.error(e);status('VRMの読込に失敗しました');showErr('VRM読込エラー: '+(e&&e.message||e))}
 }
@@ -298,7 +295,6 @@ function dilate(m,w,h,r){
   for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(t[y*w+x])for(let k=Math.max(0,y-r);k<=Math.min(h-1,y+r);k++)o[k*w+x]=1;
   return o;
 }
-// 線画→太線 / シルエット / 肌色塗り（閉じた輪郭の内側を塗る）に変換して人物検出しやすくする
 function variant(cv,mode,r){
   const w=cv.width,h=cv.height,N=w*h,d=cv.getContext('2d').getImageData(0,0,w,h).data;
   const m=new Uint8Array(N);for(let i=0;i<N;i++)m[i]=lum(d,i*4)<170?1:0;
@@ -331,7 +327,8 @@ async function getPose(){
   await pose.initialize();return pose;
 }
 const sendImg=(p,cv)=>new Promise((ok,ng)=>{rs=ok;p.send({image:cv}).catch(ng)});
-/* ---------- シルエットフィット（線画・ラフ絵向け。AIに頼らず輪郭の内側に人体モデルを当てはめる） ---------- */
+
+/* ---------- シルエットフィット ---------- */
 function silMask(cv){
   const w=cv.width,h=cv.height,N=w*h,d=cv.getContext('2d').getImageData(0,0,w,h).data;
   const m=new Uint8Array(N);let white=0;
@@ -343,17 +340,17 @@ function silMask(cv){
     for(let x=0;x<w;x++){push(x);push((h-1)*w+x)}for(let y=0;y<h;y++){push(y*w);push(y*w+w-1)}
     while(sp){const i=st[--sp],x=i%w;if(x>0)push(i-1);if(x<w-1)push(i+1);if(i>=w)push(i-w);if(i<N-w)push(i+w)}
     const inv=new Uint8Array(N);let cnt=0;for(let i=0;i<N;i++){inv[i]=bgv[i]?1:0}
-    const er=dilate(inv,w,h,Math.round(r*.8)),ins=new Uint8Array(N);   // 膨らませた分だけ戻す
+    const er=dilate(inv,w,h,Math.round(r*.8)),ins=new Uint8Array(N);
     for(let i=0;i<N;i++){ins[i]=er[i]?0:1;cnt+=ins[i]}
     let bx0=w,bx1=-1,by0=h,by1=-1;
     for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(ins[y*w+x]){if(x<bx0)bx0=x;if(x>bx1)bx1=x;if(y<by0)by0=y;if(y>by1)by1=y}
-    const fill=cnt/Math.max(1,(bx1-bx0+1)*(by1-by0+1));   // 枠線で囲まれた絵などは、ほぼ長方形で塗りつぶされるので除外
+    const fill=cnt/Math.max(1,(bx1-bx0+1)*(by1-by0+1));
     res={mask:ins,w,h,frac:cnt/N,white:white/N,ok:cnt/N>.05&&cnt/N<.8&&fill<.8};
     if(res.ok)break;
   }
   return res.ok?res:null;
 }
-const BK=5; // グリッド分解能
+const BK=5;
 function toGrid(sm){
   const Gw=Math.ceil(sm.w/BK),Gh=Math.ceil(sm.h/BK),M=new Uint8Array(Gw*Gh);
   for(let gy=0;gy<Gh;gy++)for(let gx=0;gx<Gw;gx++){let c=0;
@@ -361,7 +358,6 @@ function toGrid(sm){
     M[gy*Gw+gx]=c>=BK*BK/2?1:0}
   return{M,Gw,Gh};
 }
-// 点: 0鼻 1左肩 2右肩 3左肘 4右肘 5左手首 6右手首 7左腰 8右腰 9左膝 10右膝 11左足首 12右足首
 const LIM=[[1,3,5,'ua','fa'],[2,4,6,'ua','fa'],[7,9,11,'th','sh'],[8,10,12,'th','sh']];
 const SUB={1:[3,5],3:[5],2:[4,6],4:[6],7:[9,11],9:[11],8:[10,12],10:[12],0:[]};
 const RAD={ua:.11,fa:.085,th:.15,sh:.105},LRNG={ua:[.5,1.25],fa:[.4,1.15],th:[.75,1.7],sh:[.75,1.7]};
@@ -397,8 +393,8 @@ function makeFitter(M,Gw,Gh){
       pen+=.15*(q(dist(P[A[0]],P[A[1]])-dist(P[B[0]],P[B[1]]))+q(dist(P[A[1]],P[A[2]])-dist(P[B[1]],P[B[2]])))/(T*T)}
     pen+=5*Math.max(0,.5*T-(hM.y-sM.y))/T+3*Math.max(0,P[0].y-(sM.y-.2*T))/T;
     pen+=3*(q(Math.max(0,.5-sw/T))+q(Math.max(0,sw/T-1.4))+q(Math.max(0,.3-hw/T))+q(Math.max(0,hw/T-1.1)));
-    for(const[l,r,w]of[[1,2,3],[7,8,3],[3,4,1.5],[5,6,1.5],[9,10,1.5],[11,12,1.5]])pen+=w*Math.max(0,P[r].x-P[l].x)/T;   // 左右が入れ替わる・交差する姿勢を避ける
-    if(PR)for(let k=1;k<13;k++)pen+=.02*dist(P[k],PR[k])/Gh;   // 輪郭だけでは決まらない部分は標準姿勢に寄せる
+    for(const[l,r,w]of[[1,2,3],[7,8,3],[3,4,1.5],[5,6,1.5],[9,10,1.5],[11,12,1.5]])pen+=w*Math.max(0,P[r].x-P[l].x)/T;
+    if(PR)for(let k=1;k<13;k++)pen+=.02*dist(P[k],PR[k])/Gh;
     return{c:-iou+pen,iou};
   }
   const rnd=()=>(Math.random()+Math.random()+Math.random()-1.5)*2;
@@ -475,7 +471,7 @@ async function mlEstimate(cv,sx,sy,sw,sh){
   const wl=best.res.poseWorldLandmarks,Jm={};
   const Lq=best.Lm;
   for(const i of CORE)Jm[i]={x:sx+Lq[i].x*sw,y:sy+Lq[i].y*sh,z:wl?wl[i].z:0};
-  for(const[t,a,b]of[[19,17,19],[20,18,20]])Jm[t]={x:sx+(Lq[a].x+Lq[b].x)/2*sw,y:sy+(Lq[a].y+Lq[b].y)/2*sh,z:wl?(wl[a].z+wl[b].z)/2:0};   // 手の向き＝手首→指の付け根
+  for(const[t,a,b]of[[19,17,19],[20,18,20]])Jm[t]={x:sx+(Lq[a].x+Lq[b].x)/2*sw,y:sy+(Lq[a].y+Lq[b].y)/2*sh,z:wl?(wl[a].z+wl[b].z)/2:0};
   return{J:Jm,sc:best.sc,name:'AI('+NM[best.mode]+')'};
 }
 const P13=[0,11,12,13,14,15,16,23,24,25,26,27,28];
@@ -516,11 +512,11 @@ $('#est').onclick=async()=>{
       J[0].z=DEF[0][2];
       J[7]={x:nose.x+.15*T,y:nose.y-.03*T,z:DEF[7][2]};J[8]={x:nose.x-.15*T,y:nose.y-.03*T,z:DEF[8][2]};
       J[31]={x:J[27].x,y:J[27].y+.15*T,z:DEF[31][2]};J[32]={x:J[28].x,y:J[28].y+.15*T,z:DEF[32][2]};
-      for(const[t,w,e]of[[19,15,13],[20,16,14]])J[t]={x:J[w].x+(J[w].x-J[e].x)*.3,y:J[w].y+(J[w].y-J[e].y)*.3,z:0};   // 手先は前腕の延長に置く
+      for(const[t,w,e]of[[19,15,13],[20,16,14]])J[t]={x:J[w].x+(J[w].x-J[e].x)*.3,y:J[w].y+(J[w].y-J[e].y)*.3,z:0};
     }
-    clearManual();      // 画像から推定したポーズを優先（3Dで調整した分は破棄）
+    clearManual();      // 新規推定時は3Dの手動調整値をリセット
     setScale();drawOv();applyPose();
-    status(`推定しました（${label}）。ずれた関節は「骨格を編集」で直せます。`);
+    status(`推定しました（${label}）。ずれた関節は「骨格を編集」や「関節調整」で直せます。`);
   }catch(e){console.error(e);status('推定に失敗しました');showErr('推定エラー: '+(e&&e.message||e))}
   finally{b.disabled=false}
 };
@@ -540,12 +536,9 @@ function applyPose(){
   if(!vrm||!J)return;
   const hm=vrm.humanoid,N=n=>hm.getNormalizedBoneNode(n),zs=+$('#zs').value;
   for(const k in hm.humanBones){const n=N(k);n&&n.quaternion.identity()}
-  const mid=(a,b)=>({x:(J[a].x+J[b].x)/2,y:(J[a].y+J[b].y)/2});
-  const s2=mid(11,12),h2=mid(23,24);
   const k=.5/torsoRef;
   const P=i=>new V(J[i].x*k,-J[i].y*k,-J[i].z*zs);
   const dir=(a,b)=>P(b).sub(P(a)).normalize();
-  // VRM0.xは読込時にシーンを180°回すため、正規化ボーンの基準軸も回っている。基準姿勢Q0で共役変換して向きを合わせる
   const Q0=frameQ(hm);
   const Q0i=Q0.clone().invert();
   const set=(n,w,par)=>{const b=N(n);if(b)b.quaternion.copy(Q0i.clone().multiply(par.clone().invert()).multiply(w).multiply(Q0))};
@@ -566,7 +559,7 @@ function applyPose(){
     const qU=from(rest(s+'LowerArm',def),dir(sh,el));set(s+'UpperArm',qU,qT);
     const qL=from(rest(s+'Hand',def),dir(el,wr));set(s+'LowerArm',qL,qU);
     const tip=s==='left'?19:20;
-    if(J[tip]&&P(tip).distanceTo(P(wr))>1e-3){      // 手首→指先の向きで手を傾ける
+    if(J[tip]&&P(tip).distanceTo(P(wr))>1e-3){
       const mp=N(s+'MiddleProximal'),rh=mp&&mp.position.lengthSq()>0?mp.position.clone().applyQuaternion(Q0).normalize():def;
       set(s+'Hand',from(rh,dir(wr,tip)),qL);
     }
@@ -580,6 +573,7 @@ function applyPose(){
   applyHands();
   applyOffsets(hm,Q0);
 }
+
 /* ---------- 指（グーチョキパー） ---------- */
 const FB={thumb:['Metacarpal','Proximal','Distal'],index:['Proximal','Intermediate','Distal'],middle:['Proximal','Intermediate','Distal'],ring:['Proximal','Intermediate','Distal'],little:['Proximal','Intermediate','Distal']};
 const FST=[15,25,30],FF=[85,100,70];
@@ -609,10 +603,10 @@ function applyHands(){
 }
 $('#zs').oninput=applyPose;$('#co').onchange=applyPose;
 
-/* ---------- 関節の微調整（前後・左右・ひねり）と腰の位置 ---------- */
+/* ---------- 関節の微調整（前後・左右・ひねり）と腰の位置（値を固定保持） ---------- */
 const BL=[];
 const addB=(n,jp,t,kids,def,grp)=>BL.push({n,jp,t,kids,def:new V(...def),grp});
-[['head','頭'],['neck','首'],['upperChest','上胸'],['chest','胸'],['spine','腹'],['hips','腰']].forEach(([n,jp],i,a)=>
+[['head','頭'],['neck','首'],['upperChest','上胸'],['chest','胸'],['spine','腹'],['hips','腰']].forEach(([n,jp])=>
   addB(n,jp,'b',{head:[],neck:['head'],upperChest:['neck'],chest:['upperChest','neck'],spine:['chest'],hips:['spine']}[n],[0,1,0],'体'));
 for(const[s0,sj,sx]of[['left','左',1],['right','右',-1]]){
   addB(s0+'Shoulder',sj+'肩','a',[s0+'UpperArm'],[sx,0,0],sj+'腕');addB(s0+'UpperArm',sj+'上腕','a',[s0+'LowerArm'],[sx,0,0],sj+'腕');
@@ -634,16 +628,20 @@ function axesOf(b,hm,Q0){
   as.addScaledVector(e1,-as.dot(e1));if(as.lengthSq()<1e-6)as=new V().crossVectors(d,e1);
   return{e1,as:as.normalize(),d};
 }
-function offsetQuat(b,o,hm,Q0){            // 前後・左右・ひねり(度) → ボーン局所の回転
+function offsetQuat(b,o,hm,Q0){
   const{e1,as,d}=axesOf(b,hm,Q0),r=Math.PI/180;
   const R=new Q().setFromAxisAngle(e1,o.a*r).multiply(new Q().setFromAxisAngle(as,o.b*r)).multiply(new Q().setFromAxisAngle(d,o.c*r));
   return Q0.clone().invert().multiply(R).multiply(Q0);
 }
-function decomposeOff(b,hm,Q0,R){           // ワールド回転R → 前後・左右・ひねり(度)
+function decomposeOff(b,hm,Q0,R){
   const{e1,as,d}=axesOf(b,hm,Q0),e3=new V().crossVectors(e1,as),sg=e3.dot(d)<0?-1:1;
   const B=new THREE.Matrix4().makeBasis(e1,as,e3),M=B.clone().transpose().multiply(new THREE.Matrix4().makeRotationFromQuaternion(R)).multiply(B).elements;
   const m=(r,c)=>M[c*4+r],k=180/Math.PI;
-  return{a:Math.atan2(-m(1,2),m(2,2))*k,b:Math.asin(Math.max(-1,Math.min(1,m(0,2))))*k,c:Math.atan2(-m(0,1),m(0,0))*k*sg};
+  return{
+    a:Math.round(Math.atan2(-m(1,2),m(2,2))*k),
+    b:Math.round(Math.asin(Math.max(-1,Math.min(1,m(0,2))))*k),
+    c:Math.round(Math.atan2(-m(0,1),m(0,0))*k*sg)
+  };
 }
 function applyOffsets(hm,Q0){
   const Q0i=Q0.clone().invert(),hip=hm.getNormalizedBoneNode('hips');
@@ -651,7 +649,7 @@ function applyOffsets(hm,Q0){
   for(const b of BL){
     const o=OFF[b.n];if(!o||!(o.a||o.b||o.c))continue;
     const node=hm.getNormalizedBoneNode(b.n);if(!node)continue;
-    node.quaternion.multiply(offsetQuat(b,o,hm,Q0));   // その関節自身の軸で回す（親が動いても一緒に付いてくる）
+    node.quaternion.multiply(offsetQuat(b,o,hm,Q0));
   }
 }
 const LAB={b:['前後（おじぎ）','左右（傾け）','ひねり'],a:['前後','上下','ひねり'],l:['前後（＋で前）','左右（開き）','ひねり']};
@@ -668,7 +666,7 @@ function setOff(k,v){
   if(!selB)return;v=Math.max(-180,Math.min(180,+v||0));
   (OFF[selB]=OFF[selB]||{a:0,b:0,c:0})[k]=v;
   const c=$('#bm').checked?CNT(selB):null;
-  if(c&&BONE(c)){const m=k==='a'?1:k==='b'?(BONE(selB).t==='a'?1:-1):-1;(OFF[c]=OFF[c]||{a:0,b:0,c:0})[k]=v*m}   // 左右対称に動かす
+  if(c&&BONE(c)){const m=k==='a'?1:k==='b'?(BONE(selB).t==='a'?1:-1):-1;(OFF[c]=OFF[c]||{a:0,b:0,c:0})[k]=v*m}
   $('#bsa input[type=range]').value=OFF[selB].a;$('#bsb input[type=range]').value=OFF[selB].b;$('#bsc input[type=range]').value=OFF[selB].c;
   $('#bsa .nm').value=OFF[selB].a;$('#bsb .nm').value=OFF[selB].b;$('#bsc .nm').value=OFF[selB].c;
   applyPose();
@@ -679,8 +677,8 @@ function buildBones(){
   bp.innerHTML='<h4>関節調整（モデル上の●でも選べます）</h4><div id="bl"></div><h4 id="bn">関節を選んでください</h4>'+
    ['a','b','c'].map(k=>`<div class="row" id="bs${k}"><span></span><input type="range" min="-180" max="180" step="1" value="0"><input class="nm" type="number" min="-180" max="180" step="1" value="0"></div>`).join('')+
    `<label><input id="bm" type="checkbox"> 左右同時に動かす（スライダー・●ドラッグ共通）</label><br><label><input id="bk" type="checkbox" checked> モデル上に●を表示</label>
-    <div class="grid" style="margin-top:4px"><button id="br">この関節の調整値を0に</button><button id="ba">調整値を全て0に</button></div>
-    <div class="gl" style="margin-top:4px">調整は離した時点で右の骨格に反映され、スライダーは0に戻ります（続けて動かせます）。「骨格を初期化」で3Dも完全に初期化されます。</div>
+    <div class="grid" style="margin-top:4px"><button id="br">この関節を0に</button><button id="ba">調整値を全て0に</button></div>
+    <div class="gl" style="margin-top:4px">スライダーと各関節の向きはそのまま固定・保持されます。「骨格を初期化」で3Dも初期状態に戻ります。</div>
     <h4>腰の位置（cm）— 座るときは上下をマイナスに</h4>
     ${[['y','上下'],['z','前後'],['x','左右']].map(([k,l])=>`<div class="row" id="hp${k}"><span>${l}</span><input type="range" min="-80" max="80" step="1" value="${HP[k]}"><input class="nm" type="number" step="1" value="${HP[k]}"></div>`).join('')}`;
   const bl=$('#bl');
@@ -690,8 +688,8 @@ function buildBones(){
   }
   ['a','b','c'].forEach(k=>{
     const r=$('#bs'+k+' input[type=range]'),n=$('#bs'+k+' .nm');
-    r.oninput=()=>setOff(k,r.value);n.oninput=()=>setOff(k,n.value);
-    r.onchange=n.onchange=()=>syncFrom3D();      // 離した時点で右の骨格に反映
+    r.oninput=()=>setOff(k,r.value);
+    n.oninput=()=>setOff(k,n.value);
   });
   ['x','y','z'].forEach(k=>{
     const r=$('#hp'+k+' input[type=range]'),n=$('#hp'+k+' .nm');
@@ -725,53 +723,7 @@ function buildBones(){
   };
   if(selB&&BONE(selB))selectBone(selB);
 }
-/* ---------- 3Dでの調整を右の骨格へ反映（二重がけ防止：反映後は調整値を0に戻す） ---------- */
-function rigM(node,root){
-  const m=new THREE.Matrix4(),t=new THREE.Matrix4(),one=new V(1,1,1);
-  for(let o=node;o&&o!==root;o=o.parent){t.compose(o.position,o.quaternion,one);m.premultiply(t)}
-  return m;
-}
-function physNode(hm,Q0,n){      // 正規化ボーンの位置・向きを「正面が+Z」の座標に直して返す
-  const nd=hm.getNormalizedBoneNode(n);if(!nd)return null;
-  const M=rigM(nd,hm.normalizedHumanBonesRoot);
-  return{p:new V().setFromMatrixPosition(M).applyQuaternion(Q0),q:Q0.clone().multiply(new Q().setFromRotationMatrix(M)).multiply(Q0.clone().invert())};
-}
-function syncFrom3D(){
-  if(!vrm||!J)return;
-  const hm=vrm.humanoid,Q0=frameQ(hm),S={};
-  for(const n of['head','leftUpperArm','rightUpperArm','leftLowerArm','rightLowerArm','leftHand','rightHand','leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg','leftFoot','rightFoot']){
-    S[n]=physNode(hm,Q0,n);if(!S[n])return;      // 手足のボーンが足りないモデルは対象外
-  }
-  const zsEl=$('#zs');if(+zsEl.value<.05)zsEl.value=1;const zs=+zsEl.value;
-  const torsoEdited=BL.some(b=>b.t==='b'&&OFF[b.n]&&(OFF[b.n].a||OFF[b.n].b||OFF[b.n].c));   // 胴・首・頭を3Dで動かしたか
-  const hM=S.leftUpperLeg.p.clone().add(S.rightUpperLeg.p).multiplyScalar(.5),sM=S.leftUpperArm.p.clone().add(S.rightUpperArm.p).multiplyScalar(.5);
-  const pm=torsoRef/TMrest,zk=(.5/TMrest)/zs;     // 尺度は固定（体を傾けても骨格が縮まない）
-  // 基準点からの差だけで関節を置く（動かしていない部分の骨格は変わらない）
-  const rel=(id,aJ,aP,p)=>{J[id]={x:aJ.x+(p.x-aP.x)*pm,y:aJ.y-(p.y-aP.y)*pm,z:aJ.z-(p.z-aP.z)*zk}};
-  if(torsoEdited){
-    const hmJ={x:(J[23].x+J[24].x)/2,y:(J[23].y+J[24].y)/2,z:(J[23].z+J[24].z)/2};
-    rel(23,hmJ,hM,S.leftUpperLeg.p);rel(24,hmJ,hM,S.rightUpperLeg.p);rel(11,hmJ,hM,S.leftUpperArm.p);rel(12,hmJ,hM,S.rightUpperArm.p);
-  }
-  const L=new V(1,0,0),U=new V(0,1,0),F=new V(0,0,1);
-  rel(13,J[11],S.leftUpperArm.p,S.leftLowerArm.p);rel(14,J[12],S.rightUpperArm.p,S.rightLowerArm.p);
-  rel(15,J[13],S.leftLowerArm.p,S.leftHand.p);rel(16,J[14],S.rightLowerArm.p,S.rightHand.p);
-  rel(25,J[23],S.leftUpperLeg.p,S.leftLowerLeg.p);rel(26,J[24],S.rightUpperLeg.p,S.rightLowerLeg.p);
-  rel(27,J[25],S.leftLowerLeg.p,S.leftFoot.p);rel(28,J[26],S.rightLowerLeg.p,S.rightFoot.p);
-  for(const[id,side,hd,an]of[[31,'left',S.leftFoot,27],[32,'right',S.rightFoot,28]]){
-    const t=physNode(hm,Q0,side+'Toes');rel(id,J[an],hd.p,t?t.p:hd.p.clone().add(new V(0,-.3,1).normalize().applyQuaternion(hd.q).multiplyScalar(.12)));
-  }
-  for(const[id,side,w,e,an]of[[19,'left',S.leftHand,S.leftLowerArm,15],[20,'right',S.rightHand,S.rightLowerArm,16]]){
-    const f=physNode(hm,Q0,side+'MiddleProximal')||physNode(hm,Q0,side+'IndexProximal');
-    rel(id,J[an],w.p,f?f.p:w.p.clone().add(w.p.clone().sub(e.p).multiplyScalar(.35)));
-  }
-  const up=U.clone().applyQuaternion(S.head.q),left=L.clone().applyQuaternion(S.head.q),fwd=F.clone().applyQuaternion(S.head.q);
-  const eM=sM.clone().addScaledVector(up,.22),sMJ={x:(J[11].x+J[12].x)/2,y:(J[11].y+J[12].y)/2,z:(J[11].z+J[12].z)/2};   // 頭の向きを耳の位置で表す
-  rel(7,sMJ,sM,eM.clone().addScaledVector(left,.08));rel(8,sMJ,sM,eM.clone().addScaledVector(left,-.08));rel(0,sMJ,sM,eM.clone().addScaledVector(fwd,.1));
-  for(const b of BL){      // 反映済みの角度を0へ。手首・つま先のひねりだけは骨格で表せないので残す（他は位置に反映済み）
-    const o=OFF[b.n];if(!o)continue;o.a=0;o.b=0;if(!/(Hand|Toes)$/.test(b.n))o.c=0;if(!o.c)delete OFF[b.n];
-  }
-  drawOv();applyPose();if(selB)selectBone(selB);
-}
+
 function clearManual(){for(const k in OFF)delete OFF[k];HP.x=HP.y=HP.z=0;if(vrm)buildBones()}
 function fullReset(){
   clearManual();
@@ -783,7 +735,7 @@ function fullReset(){
 }
 $('#rs').onclick=fullReset;
 
-/* ---------- ●のドラッグで関節を動かす（親の関節を回して追従。腰は移動） ---------- */
+/* ---------- ●のドラッグで関節を動かす（角度をOFFに保存して固定） ---------- */
 let dragM=null;
 const PIVOT={head:['neck'],neck:['upperChest','chest'],upperChest:['chest'],chest:['spine'],spine:['hips'],
   leftShoulder:['upperChest','chest'],rightShoulder:['upperChest','chest'],
@@ -817,10 +769,10 @@ function dragMove(st,ev){
     applyPose();return;
   }
   const u=st.pj.clone().sub(st.pp);
-  if(u.length()<.14)T.sub(st.pj).multiplyScalar(u.length()/.14).add(st.pj);   // 首など短い骨は感度を下げる
+  if(u.length()<.14)T.sub(st.pj).multiplyScalar(u.length()/.14).add(st.pj);
   const w=T.clone().sub(st.pp);if(u.lengthSq()<1e-8||w.lengthSq()<1e-8)return;
   const R=new Q().setFromUnitVectors(u.normalize(),w.normalize());
-  const Dl=st.Pw.clone().invert().multiply(R).multiply(st.Pw);                 // 親の座標系での回転
+  const Dl=st.Pw.clone().invert().multiply(R).multiply(st.Pw);
   const Qn=st.qPose.clone().invert().multiply(Dl).multiply(st.qPose).multiply(st.Qo0);
   const Rw=st.Q0.clone().multiply(Qn).multiply(st.Q0.clone().invert());
   const o=decomposeOff(st.pb,st.hm,st.Q0,Rw);OFF[st.pv]=o;
@@ -830,8 +782,14 @@ function dragMove(st,ev){
   if(selB===st.pv)selectBone(st.pv);
 }
 function dragEnd(st){
-  if(st.kind==='rot'){syncFrom3D();selectBone(st.pv);status(`${st.pb.jp}を回して「${st.b.jp}」を動かしました。細かい角度は左のスライダーで調整できます。`)}
-  else{selectBone('hips');status('腰の位置を動かしました。')}
+  if(st.kind==='rot'){
+    applyPose();
+    selectBone(st.pv);
+    status(`${st.pb.jp}を回して「${st.b.jp}」の角度を固定しました。細かい角度は左のスライダーで調整できます。`);
+  }else{
+    selectBone('hips');
+    status('腰の位置を動かしました。');
+  }
 }
 $('#bpb').onclick=()=>{const f=$('#bp');f.style.display=f.style.display==='block'?'none':'block'};
 $('#bp').addEventListener('wheel',e=>e.stopPropagation());
@@ -848,7 +806,7 @@ function exportVRMA(){
     const o=hm.getNormalizedBoneNode(n);let p=o.parent,pn=null;
     while(p){if(byObj.has(p)){pn=byObj.get(p);break}p=p.parent}
     if(pn)(kids[pn]=kids[pn]||[]).push(idx[n]);else roots.push(idx[n]);
-    const t=((n==='hips'&&restHips)?restHips:o.position).clone().applyQuaternion(Q0);nodes[idx[n]].translation=[t.x,t.y,t.z];   // VRM1座標（+Z正面）に統一
+    const t=((n==='hips'&&restHips)?restHips:o.position).clone().applyQuaternion(Q0);nodes[idx[n]].translation=[t.x,t.y,t.z];
   }
   for(const n in kids)nodes[idx[n]].children=kids[n];
   const bufs=[],views=[],accs=[],samplers=[],channels=[];
@@ -863,7 +821,7 @@ function exportVRMA(){
     const q=Q0.clone().multiply(hm.getNormalizedBoneNode(n).quaternion).multiply(Q0i);
     track(idx[n],'rotation',[q.x,q.y,q.z,q.w]);
   }
-  const hp=hm.getNormalizedBoneNode('hips').position.clone().applyQuaternion(Q0);track(idx.hips,'translation',[hp.x,hp.y,hp.z]);   // 腰の位置（座りなど）
+  const hp=hm.getNormalizedBoneNode('hips').position.clone().applyQuaternion(Q0);track(idx.hips,'translation',[hp.x,hp.y,hp.z]);
   const ext={specVersion:'1.0',humanoid:{humanBones:Object.fromEntries(names.map(n=>[n,{node:idx[n]}]))}};
   const em=vrm.expressionManager;
   if(em){
@@ -929,13 +887,13 @@ function setAngles(){
   camera.lookAt(t);controls.update();$('#azv').textContent=Math.round(az*180/Math.PI);$('#elv').textContent=Math.round(el*180/Math.PI);
 }
 $('#az').oninput=$('#el').oninput=setAngles;
-controls.addEventListener('change',()=>{     // マウス・タッチで回したらスライダーも追従
+controls.addEventListener('change',()=>{
   const o=camera.position.clone().sub(controls.target),L=o.length()||1;
   const az=((Math.atan2(o.x,o.z)*180/Math.PI)+360)%360,el=Math.asin(Math.max(-1,Math.min(1,o.y/L)))*180/Math.PI;
   $('#az').value=az;$('#el').value=el;$('#azv').textContent=Math.round(az);$('#elv').textContent=Math.round(el);
 });
 
-/* ---------- ドラッグ&ドロップ（ウィンドウのどこでもOK、拡張子で振り分け） ---------- */
+/* ---------- ドラッグ&ドロップ ---------- */
 addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy'});
 addEventListener('drop',e=>{
   e.preventDefault();
