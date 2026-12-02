@@ -124,7 +124,7 @@ const controls=new TrackballControls(camera,renderer.domElement);
 controls.rotateSpeed=3.2;controls.zoomSpeed=1.2;controls.panSpeed=.8;controls.dynamicDampingFactor=.15;
 scene.add(new THREE.AmbientLight(0xffffff,1.1));
 const dl=new THREE.DirectionalLight(0xffffff,1.6);dl.position.set(1.5,2.5,3);scene.add(dl);
-let vrm=null,restHips=null,torsoRef=300;   // torsoRef: 骨格の胴の長さ(px)＝尺度の基準
+let vrm=null,restHips=null,TMrest=.5,torsoRef=300;   // torsoRef: 骨格の胴の長さ(px)＝尺度の基準
 
 let camD=3,camC=new V(0,1,0);
 function fitCamera(){
@@ -163,6 +163,9 @@ async function loadVRM(file){
     vrm=m;scene.add(m.scene);fitCamera();$('#hint').style.display='none';
     status(`読込完了: ${file.name}（VRM ${m.meta.metaVersion==='0'?'0.x':'1.0'}）`);
     restHips=m.humanoid.getNormalizedBoneNode('hips').position.clone();
+    {const Q0=frameQ(m.humanoid),g=n=>physNode(m.humanoid,Q0,n);
+     const a=g('leftUpperArm'),b2=g('rightUpperArm'),c=g('leftUpperLeg'),d=g('rightUpperLeg');
+     if(a&&b2&&c&&d)TMrest=Math.max(.1,a.p.clone().add(b2.p).multiplyScalar(.5).distanceTo(c.p.clone().add(d.p).multiplyScalar(.5)))}
     buildPanel();buildBones();$('#bp').style.display='block';applyPose();
   }catch(e){console.error(e);status('VRMの読込に失敗しました');showErr('VRM読込エラー: '+(e&&e.message||e))}
 }
@@ -514,9 +517,9 @@ $('#est').onclick=async()=>{
       J[31]={x:J[27].x,y:J[27].y+.15*T,z:DEF[31][2]};J[32]={x:J[28].x,y:J[28].y+.15*T,z:DEF[32][2]};
       for(const[t,w,e]of[[19,15,13],[20,16,14]])J[t]={x:J[w].x+(J[w].x-J[e].x)*.3,y:J[w].y+(J[w].y-J[e].y)*.3,z:0};
     }
-    clearManual();      // 新規推定時は3Dの手動調整値をリセット
+    clearManual();      // 画像から推定したポーズを優先
     setScale();drawOv();applyPose();
-    status(`推定しました（${label}）。ずれた関節は「骨格を編集」や「関節調整」で直せます。`);
+    status(`推定しました（${label}）。ずれた関節は「骨格を編集」で直せます。`);
   }catch(e){console.error(e);status('推定に失敗しました');showErr('推定エラー: '+(e&&e.message||e))}
   finally{b.disabled=false}
 };
@@ -532,14 +535,13 @@ function frameQ(hm){
   else if(mode==='v0')Q0.setFromAxisAngle(new V(0,1,0),Math.PI);
   return Q0;
 }
-function applyPose(){
-  if(!vrm||!J)return;
-  const hm=vrm.humanoid,N=n=>hm.getNormalizedBoneNode(n),zs=+$('#zs').value;
+// 2D棒人間（J）のみからベース回転を計算する関数（OFFは加算しない）
+function applyBasePose(hm,Q0){
+  const N=n=>hm.getNormalizedBoneNode(n),zs=+$('#zs').value;
   for(const k in hm.humanBones){const n=N(k);n&&n.quaternion.identity()}
   const k=.5/torsoRef;
   const P=i=>new V(J[i].x*k,-J[i].y*k,-J[i].z*zs);
   const dir=(a,b)=>P(b).sub(P(a)).normalize();
-  const Q0=frameQ(hm);
   const Q0i=Q0.clone().invert();
   const set=(n,w,par)=>{const b=N(n);if(b)b.quaternion.copy(Q0i.clone().multiply(par.clone().invert()).multiply(w).multiply(Q0))};
   const rest=(n,def)=>{const b=N(n);return b&&b.position.lengthSq()>0?b.position.clone().applyQuaternion(Q0).normalize():def};
@@ -570,6 +572,11 @@ function applyPose(){
     const qL=from(rest(s+'Foot',dn),dir(l,a));set(s+'LowerLeg',qL,qU);
     const qF=from(rest(s+'Toes',new V(0,-.4,1).normalize()),dir(a,f));set(s+'Foot',qF,qL);
   }
+}
+function applyPose(){
+  if(!vrm||!J)return;
+  const hm=vrm.humanoid,Q0=frameQ(hm);
+  applyBasePose(hm,Q0);
   applyHands();
   applyOffsets(hm,Q0);
 }
@@ -603,7 +610,7 @@ function applyHands(){
 }
 $('#zs').oninput=applyPose;$('#co').onchange=applyPose;
 
-/* ---------- 関節の微調整（前後・左右・ひねり）と腰の位置（値を固定保持） ---------- */
+/* ---------- 関節の微調整（前後・左右・ひねり）と腰の位置 ---------- */
 const BL=[];
 const addB=(n,jp,t,kids,def,grp)=>BL.push({n,jp,t,kids,def:new V(...def),grp});
 [['head','頭'],['neck','首'],['upperChest','上胸'],['chest','胸'],['spine','腹'],['hips','腰']].forEach(([n,jp])=>
@@ -677,8 +684,8 @@ function buildBones(){
   bp.innerHTML='<h4>関節調整（モデル上の●でも選べます）</h4><div id="bl"></div><h4 id="bn">関節を選んでください</h4>'+
    ['a','b','c'].map(k=>`<div class="row" id="bs${k}"><span></span><input type="range" min="-180" max="180" step="1" value="0"><input class="nm" type="number" min="-180" max="180" step="1" value="0"></div>`).join('')+
    `<label><input id="bm" type="checkbox"> 左右同時に動かす（スライダー・●ドラッグ共通）</label><br><label><input id="bk" type="checkbox" checked> モデル上に●を表示</label>
-    <div class="grid" style="margin-top:4px"><button id="br">この関節を0に</button><button id="ba">調整値を全て0に</button></div>
-    <div class="gl" style="margin-top:4px">スライダーと各関節の向きはそのまま固定・保持されます。「骨格を初期化」で3Dも初期状態に戻ります。</div>
+    <div class="grid" style="margin-top:4px"><button id="br">この関節の調整値を0に</button><button id="ba">調整値を全て0に</button></div>
+    <div class="gl" style="margin-top:4px">調整は右の棒人間にも連動し、スライダー値と末端の向きはそのまま固定されます。「骨格を初期化」で3Dも初期状態に戻ります。</div>
     <h4>腰の位置（cm）— 座るときは上下をマイナスに</h4>
     ${[['y','上下'],['z','前後'],['x','左右']].map(([k,l])=>`<div class="row" id="hp${k}"><span>${l}</span><input type="range" min="-80" max="80" step="1" value="${HP[k]}"><input class="nm" type="number" step="1" value="${HP[k]}"></div>`).join('')}`;
   const bl=$('#bl');
@@ -690,13 +697,14 @@ function buildBones(){
     const r=$('#bs'+k+' input[type=range]'),n=$('#bs'+k+' .nm');
     r.oninput=()=>setOff(k,r.value);
     n.oninput=()=>setOff(k,n.value);
+    r.onchange=n.onchange=()=>syncFrom3D();
   });
   ['x','y','z'].forEach(k=>{
     const r=$('#hp'+k+' input[type=range]'),n=$('#hp'+k+' .nm');
     const f=v=>{HP[k]=Math.max(-80,Math.min(80,+v||0));r.value=n.value=HP[k];applyPose()};r.oninput=()=>f(r.value);n.oninput=()=>f(n.value);
   });
-  $('#br').onclick=()=>{if(!selB)return;delete OFF[selB];const c=$('#bm').checked?CNT(selB):null;if(c)delete OFF[c];selectBone(selB);applyPose()};
-  $('#ba').onclick=()=>{for(const k in OFF)delete OFF[k];HP.x=HP.y=HP.z=0;buildBones();if(selB)selectBone(selB);applyPose()};
+  $('#br').onclick=()=>{if(!selB)return;delete OFF[selB];const c=$('#bm').checked?CNT(selB):null;if(c)delete OFF[c];selectBone(selB);applyPose();syncFrom3D()};
+  $('#ba').onclick=()=>{for(const k in OFF)delete OFF[k];HP.x=HP.y=HP.z=0;buildBones();if(selB)selectBone(selB);applyPose();syncFrom3D()};
   $('#bk').onchange=()=>$('#mk').style.display=$('#bk').checked?'block':'none';
   // 3Dビュー上の●
   const mk=$('#mk');mk.innerHTML='';
@@ -724,6 +732,70 @@ function buildBones(){
   if(selB&&BONE(selB))selectBone(selB);
 }
 
+/* ---------- 3Dでの調整を右の棒人間へ連動（末端の向きとスライダー値はそのまま保持） ---------- */
+function rigM(node,root){
+  const m=new THREE.Matrix4(),t=new THREE.Matrix4(),one=new V(1,1,1);
+  for(let o=node;o&&o!==root;o=o.parent){t.compose(o.position,o.quaternion,one);m.premultiply(t)}
+  return m;
+}
+function physNode(hm,Q0,n){
+  const nd=hm.getNormalizedBoneNode(n);if(!nd)return null;
+  const M=rigM(nd,hm.normalizedHumanBonesRoot);
+  return{p:new V().setFromMatrixPosition(M).applyQuaternion(Q0),q:Q0.clone().multiply(new Q().setFromRotationMatrix(M)).multiply(Q0.clone().invert())};
+}
+function syncFrom3D(){
+  if(!vrm||!J)return;
+  const hm=vrm.humanoid,Q0=frameQ(hm),Q0i=Q0.clone().invert(),S={};
+  for(const n of['head','leftUpperArm','rightUpperArm','leftLowerArm','rightLowerArm','leftHand','rightHand','leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg','leftFoot','rightFoot']){
+    S[n]=physNode(hm,Q0,n);if(!S[n])return;
+  }
+
+  // 1. 現在の3Dボーンの最終姿勢（クォータニオン）を全関節分退避
+  const targetQ={};
+  for(const b of BL){
+    const nd=hm.getNormalizedBoneNode(b.n);
+    if(nd)targetQ[b.n]=nd.quaternion.clone();
+  }
+
+  // 2. 右の2D棒人間の位置（胴体・肘・手首・膝・足首）を3Dから反映
+  // ※足首・手首・頭・つま先の傾き・ひねりが戻らないよう、2D末端点(0,7,8,19,20,31,32)は上書きせず保持する
+  const zsEl=$('#zs');if(+zsEl.value<.05)zsEl.value=1;const zs=+zsEl.value;
+  const torsoEdited=BL.some(b=>b.t==='b'&&OFF[b.n]&&(OFF[b.n].a||OFF[b.n].b||OFF[b.n].c));
+  const hM=S.leftUpperLeg.p.clone().add(S.rightUpperLeg.p).multiplyScalar(.5);
+  const pm=torsoRef/TMrest,zk=(.5/TMrest)/zs;
+  const rel=(id,aJ,aP,p)=>{J[id]={x:aJ.x+(p.x-aP.x)*pm,y:aJ.y-(p.y-aP.y)*pm,z:aJ.z-(p.z-aP.z)*zk}};
+  if(torsoEdited){
+    const hmJ={x:(J[23].x+J[24].x)/2,y:(J[23].y+J[24].y)/2,z:(J[23].z+J[24].z)/2};
+    rel(23,hmJ,hM,S.leftUpperLeg.p);rel(24,hmJ,hM,S.rightUpperLeg.p);rel(11,hmJ,hM,S.leftUpperArm.p);rel(12,hmJ,hM,S.rightUpperArm.p);
+  }
+  const prev15={...J[15]},prev16={...J[16]},prev27={...J[27]},prev28={...J[28]};
+  rel(13,J[11],S.leftUpperArm.p,S.leftLowerArm.p);rel(14,J[12],S.rightUpperArm.p,S.rightLowerArm.p);
+  rel(15,J[13],S.leftLowerArm.p,S.leftHand.p);rel(16,J[14],S.rightLowerArm.p,S.rightHand.p);
+  rel(25,J[23],S.leftUpperLeg.p,S.leftLowerLeg.p);rel(26,J[24],S.rightUpperLeg.p,S.rightLowerLeg.p);
+  rel(27,J[25],S.leftLowerLeg.p,S.leftFoot.p);rel(28,J[26],S.rightLowerLeg.p,S.rightFoot.p);
+
+  // 2D上の手先・つま先・頭マーカーは「相対位置（向きベクトル）」を保ったまま新しい手首・足首・肩位置に追従させる
+  const shift=(id,dx,dy,dz)=>{if(J[id]){J[id].x+=dx;J[id].y+=dy;J[id].z+=dz}};
+  shift(19,J[15].x-prev15.x,J[15].y-prev15.y,J[15].z-prev15.z);
+  shift(20,J[16].x-prev16.x,J[16].y-prev16.y,J[16].z-prev16.z);
+  shift(31,J[27].x-prev27.x,J[27].y-prev27.y,J[27].z-prev27.z);
+  shift(32,J[28].x-prev28.x,J[28].y-prev28.y,J[28].z-prev28.z);
+
+  // 3. 更新された2D棒人間からベース姿勢を計算し、退避した最終姿勢との差分をOFFへ再格納
+  // （これにより二重がけを防ぎつつ、スライダー値と足首・手首・頭・つま先の傾き・ひねりがそのまま固定される）
+  applyBasePose(hm,Q0);
+  for(const b of BL){
+    const nd=hm.getNormalizedBoneNode(b.n);
+    if(!nd||!targetQ[b.n])continue;
+    const diffLocal=nd.quaternion.clone().invert().multiply(targetQ[b.n]);
+    const diffWorld=Q0.clone().multiply(diffLocal).multiply(Q0i);
+    const dec=decomposeOff(b,hm,Q0,diffWorld);
+    if(dec.a||dec.b||dec.c)OFF[b.n]=dec;
+    else delete OFF[b.n];
+  }
+
+  drawOv();applyPose();if(selB)selectBone(selB);
+}
 function clearManual(){for(const k in OFF)delete OFF[k];HP.x=HP.y=HP.z=0;if(vrm)buildBones()}
 function fullReset(){
   clearManual();
@@ -735,7 +807,7 @@ function fullReset(){
 }
 $('#rs').onclick=fullReset;
 
-/* ---------- ●のドラッグで関節を動かす（角度をOFFに保存して固定） ---------- */
+/* ---------- ●のドラッグで関節を動かす（親の関節を回して追従。腰は移動） ---------- */
 let dragM=null;
 const PIVOT={head:['neck'],neck:['upperChest','chest'],upperChest:['chest'],chest:['spine'],spine:['hips'],
   leftShoulder:['upperChest','chest'],rightShoulder:['upperChest','chest'],
@@ -782,14 +854,8 @@ function dragMove(st,ev){
   if(selB===st.pv)selectBone(st.pv);
 }
 function dragEnd(st){
-  if(st.kind==='rot'){
-    applyPose();
-    selectBone(st.pv);
-    status(`${st.pb.jp}を回して「${st.b.jp}」の角度を固定しました。細かい角度は左のスライダーで調整できます。`);
-  }else{
-    selectBone('hips');
-    status('腰の位置を動かしました。');
-  }
+  if(st.kind==='rot'){syncFrom3D();selectBone(st.pv);status(`${st.pb.jp}を回して「${st.b.jp}」を動かしました。細かい角度は左のスライダーで調整できます。`)}
+  else{selectBone('hips');status('腰の位置を動かしました。')}
 }
 $('#bpb').onclick=()=>{const f=$('#bp');f.style.display=f.style.display==='block'?'none':'block'};
 $('#bp').addEventListener('wheel',e=>e.stopPropagation());
