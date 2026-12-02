@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VRMポーズ推定スタジオ</title>
+<style>
+:root{--bg:#14161a;--pn:#1d2026;--bd:#303540;--tx:#e4e6eb;--mu:#8b92a0;--ac:#5fd3b8}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--tx);font:13px/1.4 "Hiragino Sans","Yu Gothic UI",system-ui,sans-serif}
+main{flex:1;display:flex;min-height:0}
+section{flex:1;display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--bd)}
+section:last-child{border:0}
+.bar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:6px 8px;background:var(--pn);border-bottom:1px solid var(--bd)}
+.view{flex:1;position:relative;min-height:0;overflow:hidden;background:#0d0e11}
+select{background:#2a2e37;color:var(--tx);border:1px solid var(--bd);border-radius:5px;padding:3px 6px;font:inherit}
+button,label.btn{background:#2a2e37;color:var(--tx);border:1px solid var(--bd);border-radius:5px;padding:4px 10px;font:inherit;cursor:pointer}
+button:hover,label.btn:hover{border-color:var(--ac)}
+button.on{background:var(--ac);color:#0c1a16;border-color:var(--ac)}
+button.main{background:var(--ac);color:#0c1a16;border-color:var(--ac);font-weight:600}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+input[type=color]{width:28px;height:24px;padding:0;border:1px solid var(--bd);background:none}
+input[type=range]{width:90px;accent-color:var(--ac)}
+.sep{width:1px;height:20px;background:var(--bd)}
+#gl{position:absolute;inset:0}
+#gl canvas{display:block;width:100%;height:100%}
+#err{position:absolute;left:12px;right:12px;bottom:12px;z-index:3;background:#4a1d22;border:1px solid #c0525e;border-radius:6px;padding:8px 10px;display:none;white-space:pre-wrap;word-break:break-all}
+#gl canvas{touch-action:none}
+#hint{position:absolute;inset:12px;border:2px dashed var(--bd);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--mu);text-align:center;pointer-events:none;line-height:1.8}
+.drag #hint{border-color:var(--ac);color:var(--ac)}
+#paper{position:absolute;box-shadow:0 0 0 1px var(--bd)}
+#paper canvas{position:absolute;inset:0;width:100%;height:100%}
+#ov{touch-action:none}
+#fp{position:absolute;top:8px;right:8px;width:208px;max-height:calc(100% - 16px);overflow:auto;background:rgba(29,32,38,.93);border:1px solid var(--bd);border-radius:8px;padding:8px;z-index:2;font-size:12px;display:none}
+#fp h4{margin:8px 0 4px;font-size:12px;color:var(--mu);font-weight:600}#fp h4:first-child{margin-top:0}
+#fp .row{display:flex;align-items:center;gap:6px;margin:3px 0}#fp .row span{width:62px;flex:none}#fp .row input[type=range]{flex:1;width:auto}
+#fp .grid{display:flex;flex-wrap:wrap;gap:4px}#fp button{padding:2px 7px}
+#bp{position:absolute;top:8px;left:8px;width:236px;max-height:calc(100% - 16px);overflow:auto;background:rgba(29,32,38,.93);border:1px solid var(--bd);border-radius:8px;padding:8px;z-index:2;font-size:12px;display:none}
+#bp h4{margin:8px 0 4px;font-size:12px;color:var(--mu);font-weight:600}#bp h4:first-child{margin-top:0}
+#bp .row{display:flex;align-items:center;gap:5px;margin:3px 0}#bp .row span{width:74px;flex:none}#bp .row input[type=range]{flex:1;width:auto;min-width:0}
+#bp .nm{width:46px;background:#2a2e37;color:var(--tx);border:1px solid var(--bd);border-radius:4px;padding:2px 3px;font:inherit}
+#bp .grid{display:flex;flex-wrap:wrap;gap:3px;margin-bottom:3px}#bp button{padding:2px 6px}
+#bp .gl{width:100%;color:var(--mu);font-size:11px;margin-top:3px}
+#mk{position:absolute;inset:0;pointer-events:none;z-index:1;overflow:hidden}
+.mk{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid #fff;background:#6aa8ff;cursor:pointer;padding:0;box-shadow:0 0 0 1px #0008;pointer-events:auto}
+.mk.r{background:#ff7a7a}.mk.c{background:#5fd3b8}
+.mk.sel{width:18px;height:18px;margin:-9px 0 0 -9px;background:#ffd166;z-index:2}
+#st{padding:5px 10px;background:var(--pn);border-top:1px solid var(--bd);color:var(--mu);min-height:28px}
+</style>
+</head>
+<body>
+<main>
+<section id="L">
+ <div class="bar">
+  <label class="btn">VRMを開く<input id="vf" type="file" accept=".vrm,.glb" hidden></label>
+  <label>背景 <input id="bgc" type="color" value="#7e8a9a"></label>
+  <label><input id="tp" type="checkbox"> 透過で保存</label>
+  <button data-v="f">正面</button><button data-v="r">右</button><button data-v="b">背面</button><button data-v="l">左</button><button data-v="t">上</button>
+  <button id="sv" class="main">キャプチャ保存</button>
+  <button id="ex" title="VRM Animation形式。VRoid Studio・Warudo・VSeeFace・three-vrm等で読み込めます">ポーズ書出(.vrma)</button>
+ </div>
+ <div class="bar">
+  <label>水平角 <input id="az" type="range" min="0" max="360" value="0"> <span id="azv">0</span>°</label>
+  <label>上下角 <input id="el" type="range" min="-89" max="89" value="0"> <span id="elv">0</span>°</label>
+  <button id="bpb">関節調整</button>
+  <button id="fpb">表情・手</button>
+ </div>
+ <div class="view" id="lv"><div id="mk"></div><div id="bp"></div><div id="fp"></div><div id="gl"></div><div id="err"></div><div id="hint">.vrm（0.x / 1.0）をここにドラッグ&ドロップ<br>ドラッグで回転・ホイールでズーム</div></div>
+</section>
+<section id="R">
+ <div class="bar">
+  <button id="t-pen" class="on">エンピツ</button>
+  <button id="t-er">消しゴム</button>
+  <button id="t-bone">骨格を編集</button>
+  <label>線幅 <input id="sz" type="range" min="1" max="40" value="4"> <span id="szv">4</span></label>
+  <input id="pc" type="color" value="#222222">
+  <span class="sep"></span>
+  <button id="un">元に戻す</button>
+  <button id="cl">全消去</button>
+  <label class="btn">画像を読込<input id="if" type="file" accept="image/*" hidden></label>
+  <button id="ci">画像を消去</button>
+ </div>
+ <div class="bar">
+  <button id="est" class="main">ポーズを推定</button>
+  <label>方式 <select id="em"><option value="auto">自動（AI＋輪郭）</option><option value="sil">輪郭フィットのみ（ラフ絵向け）</option><option value="ai">AIのみ</option></select></label>
+  <label>奥行き(Z)強度 <input id="zs" type="range" min="0" max="1.5" step=".05" value=".6"></label>
+  <label>曲がる向き <select id="co"><option value="auto">自動判定</option><option value="v0">VRM 0.x式</option><option value="v1">VRM 1.0式</option></select></label>
+  <label><input id="sb" type="checkbox" checked> 骨格を表示</label>
+  <button id="rs">骨格を初期化</button>
+  <span style="color:var(--mu)">骨格編集: ドラッグで子の関節も追従 / Shiftで単独 / ◇で全身移動 / ホイールで前後</span>
+ </div>
+ <div class="view" id="rv"><div id="paper"><canvas id="bg"></canvas><canvas id="ink"></canvas><canvas id="ov"></canvas></div></div>
+</section>
+</main>
+<div id="st">左にVRMを読み込み、右にラフを描くか画像を読み込んで「ポーズを推定」を押してください。</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js"></script>
+<script type="importmap">
+{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.172.0/examples/jsm/",
+"three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.172.0/examples/jsm/",
+"@pixiv/three-vrm":"https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.1.0/lib/three-vrm.module.min.js"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {TrackballControls} from 'three/addons/controls/TrackballControls.js';
+import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
+
+const $=s=>document.querySelector(s);
+const status=t=>$('#st').textContent=t;
+const V=THREE.Vector3,Q=THREE.Quaternion;
+
+/* ---------- 3D ---------- */
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor($('#bgc').value,1);
+$('#gl').appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(30,1,.1,100);
+const controls=new TrackballControls(camera,renderer.domElement);
+controls.rotateSpeed=3.2;controls.zoomSpeed=1.2;controls.panSpeed=.8;controls.dynamicDampingFactor=.15;
+scene.add(new THREE.AmbientLight(0xffffff,1.1));
+const dl=new THREE.DirectionalLight(0xffffff,1.6);dl.position.set(1.5,2.5,3);scene.add(dl);
+let vrm=null,restHips=null,TMrest=.5,torsoRef=300;   // torsoRef: 骨格の胴の長さ(px)＝尺度の基準
+
+let camD=3,camC=new V(0,1,0);
+function fitCamera(){
+  const b=new THREE.Box3().setFromObject(vrm.scene),s=b.getSize(new V());
+  camC=b.getCenter(new V());camD=Math.max(s.y,s.x)*2.1;setView('f');
+}
+const VIEWS={f:[0,0,1],r:[1,0,0],b:[0,0,-1],l:[-1,0,0],t:[0,1,.0001]};
+function setView(k){
+  const v=new V(...VIEWS[k]).normalize();
+  camera.up.set(0,k==='t'?0:1,k==='t'?-1:0);
+  camera.position.copy(camC).addScaledVector(v,camD);controls.target.copy(camC);camera.lookAt(camC);controls.update();
+}
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>vrm&&setView(b.dataset.v));
+function resize(){
+  const r=$('#lv').getBoundingClientRect();
+  renderer.setSize(r.width,r.height,false);controls.handleResize();camera.aspect=r.width/r.height;camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe($('#lv'));
+const clock=new THREE.Clock();
+let updateMarkers=null;
+(function loop(){requestAnimationFrame(loop);controls.update();vrm&&vrm.update(clock.getDelta());renderer.render(scene,camera);updateMarkers&&updateMarkers()})();
+
+const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));
+function showErr(t){const e=$('#err');e.textContent=t||'';e.style.display=t?'block':'none'}
+async function loadVRM(file){
+  showErr('');
+  try{
+    status('VRM読込中…（大きいファイルは数十秒かかることがあります）');
+    const buf=await file.arrayBuffer();
+    const g=await loader.parseAsync(buf,'');
+    const m=g.userData.vrm;
+    if(!m)throw new Error('VRM拡張が見つかりません（.vrm か確認してください）');
+    if(vrm){scene.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene)}
+    VRMUtils.rotateVRM0(m);
+    m.scene.traverse(o=>o.frustumCulled=false);
+    vrm=m;scene.add(m.scene);fitCamera();$('#hint').style.display='none';
+    status(`読込完了: ${file.name}（VRM ${m.meta.metaVersion==='0'?'0.x':'1.0'}）`);
+    restHips=m.humanoid.getNormalizedBoneNode('hips').position.clone();
+    {const Q0=frameQ(m.humanoid),g=n=>physNode(m.humanoid,Q0,n);
+     const a=g('leftUpperArm'),b2=g('rightUpperArm'),c=g('leftUpperLeg'),d=g('rightUpperLeg');
+     if(a&&b2&&c&&d)TMrest=Math.max(.1,a.p.clone().add(b2.p).multiplyScalar(.5).distanceTo(c.p.clone().add(d.p).multiplyScalar(.5)))}
+    buildPanel();buildBones();$('#bp').style.display='block';applyPose();
+  }catch(e){console.error(e);status('VRMの読込に失敗しました');showErr('VRM読込エラー: '+(e&&e.message||e))}
+}
+$('#vf').onchange=e=>{e.target.files[0]&&loadVRM(e.target.files[0]);e.target.value=''};
+$('#bgc').oninput=e=>renderer.setClearColor(e.target.value,1);
+$('#sv').onclick=()=>{
+  const t=$('#tp').checked;
+  renderer.setClearAlpha(t?0:1);renderer.render(scene,camera);
+  const a=document.createElement('a');
+  a.href=renderer.domElement.toDataURL('image/png');a.download='pose_'+Date.now()+'.png';a.click();
+  renderer.setClearAlpha(1);
+  status('3Dビューを保存しました。');
+};
+
+/* ---------- お絵描き ---------- */
+const W=900,H=1200;
+const bg=$('#bg'),ink=$('#ink'),ov=$('#ov');
+for(const c of[bg,ink,ov]){c.width=W;c.height=H}
+const bx=bg.getContext('2d'),ix=ink.getContext('2d'),ox=ov.getContext('2d');
+bx.fillStyle='#fff';bx.fillRect(0,0,W,H);
+function layout(){
+  const r=$('#rv').getBoundingClientRect(),s=Math.min((r.width-16)/W,(r.height-16)/H),p=$('#paper');
+  p.style.width=W*s+'px';p.style.height=H*s+'px';p.style.left=(r.width-W*s)/2+'px';p.style.top=(r.height-H*s)/2+'px';
+}
+new ResizeObserver(layout).observe($('#rv'));
+
+let tool='pen',drawing=false,last=null,drag=null,undo=[];
+const tools={pen:'#t-pen',er:'#t-er',bone:'#t-bone'};
+function setTool(t){tool=t;for(const k in tools)$(tools[k]).classList.toggle('on',k===t);ov.style.cursor=t==='bone'?'grab':'crosshair'}
+for(const k in tools)$(tools[k]).onclick=()=>setTool(k);
+ov.style.cursor='crosshair';
+$('#sz').oninput=e=>$('#szv').textContent=e.target.value;
+const pt=e=>{const r=ov.getBoundingClientRect();return{x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height}};
+const snap=()=>{undo.push(ix.getImageData(0,0,W,H));if(undo.length>12)undo.shift()};
+$('#un').onclick=()=>{const d=undo.pop();d&&ix.putImageData(d,0,0)};
+$('#cl').onclick=()=>{snap();ix.clearRect(0,0,W,H)};
+function stroke(a,b){
+  ix.globalCompositeOperation=tool==='er'?'destination-out':'source-over';
+  ix.strokeStyle=ix.fillStyle=$('#pc').value;ix.lineWidth=+$('#sz').value;ix.lineCap=ix.lineJoin='round';
+  ix.beginPath();ix.moveTo(a.x,a.y);ix.lineTo(b.x+.01,b.y);ix.stroke();
+}
+let gp=null;
+ov.onpointerdown=e=>{
+  ov.setPointerCapture(e.pointerId);const p=pt(e);
+  if(tool==='bone'){drag=hit(p);gp=p;if(drag!=null)ov.style.cursor='grabbing';return}
+  snap();drawing=true;last=p;stroke(p,p);
+};
+ov.onpointermove=e=>{
+  const p=pt(e);
+  if(drawing){stroke(last,p);last=p}
+  else if(drag!=null){moveJ(drag,p.x-gp.x,p.y-gp.y,0,e.shiftKey);gp=p;applyPose();drawOv()}
+};
+ov.onpointerup=ov.onpointercancel=()=>{drawing=false;drag=null;if(tool==='bone')ov.style.cursor='grab'};
+ov.onwheel=e=>{
+  if(tool!=='bone')return;
+  const i=hit(pt(e));if(i==null)return;
+  e.preventDefault();moveJ(i,0,0,e.deltaY*.0006,e.shiftKey);applyPose();
+  status(i==='B'?'全身の奥行きを調整中':`関節の奥行き: ${(-J[i].z).toFixed(2)}（手前が＋）`);
+};
+function loadImg(file){
+  const img=new Image();img.onload=()=>{
+    bx.fillStyle='#fff';bx.fillRect(0,0,W,H);
+    const s=Math.min(W/img.width,H/img.height);
+    bx.drawImage(img,(W-img.width*s)/2,(H-img.height*s)/2,img.width*s,img.height*s);
+    status('画像を読み込みました。「ポーズを推定」を押してください。');URL.revokeObjectURL(img.src);
+  };img.src=URL.createObjectURL(file);
+}
+$('#if').onchange=e=>{e.target.files[0]&&loadImg(e.target.files[0]);e.target.value=''};
+$('#ci').onclick=()=>{bx.fillStyle='#fff';bx.fillRect(0,0,W,H);status('読み込んだ画像を消去しました（描いた線は残っています）。')};
+
+/* ---------- 骨格 ---------- */
+const CORE=[0,7,8,11,12,13,14,15,16,23,24,25,26,27,28,31,32],IDX=[...CORE,19,20];
+const LINES=[[0,7],[0,8],[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,31],[28,32],[15,19],[16,20]];
+const CH={11:[13],13:[15],15:[19],12:[14],14:[16],16:[20],23:[25],25:[27],27:[31],24:[26],26:[28],28:[32],0:[7,8]}; // 親→子
+const desc=k=>(CH[k]||[]).flatMap(c=>[c,...desc(c)]);
+const DEF={0:[.5,.14,-.08],7:[.54,.15,.04],8:[.46,.15,.04],11:[.6,.25,0],12:[.4,.25,0],13:[.67,.38,0],14:[.33,.38,0],15:[.7,.5,0],16:[.3,.5,0],
+23:[.55,.52,0],24:[.45,.52,0],25:[.56,.7,0],26:[.44,.7,0],27:[.56,.88,0],28:[.44,.88,0],31:[.57,.92,-.14],32:[.43,.92,-.14],19:[.73,.55,0],20:[.27,.55,0]};
+let J=null;
+function moveJ(k,dx,dy,dz,single){
+  const t=k==='B'?IDX:single?[k]:[k,...desc(k)];
+  for(const i of t){J[i].x+=dx;J[i].y+=dy;J[i].z+=dz}
+}
+function bodyC(){return{x:(J[11].x+J[12].x+J[23].x+J[24].x)/4,y:(J[11].y+J[12].y+J[23].y+J[24].y)/4}}
+function setScale(){torsoRef=Math.max(60,Math.hypot((J[11].x+J[12].x-J[23].x-J[24].x)/2,(J[11].y+J[12].y-J[23].y-J[24].y)/2))}
+function fitTemplate(b){
+  b=b||{x0:W*.22,x1:W*.78,y0:H*.12,y1:H*.94};
+  const cx=(b.x0+b.x1)/2,sc=(b.y1-b.y0)/(.82*H);J={};
+  for(const i of IDX){const d=DEF[i];J[i]={x:cx+(d[0]-.5)*W*sc,y:b.y0+(d[1]-.12)/.82*(b.y1-b.y0),z:d[2]}}
+  setScale();drawOv();applyPose();
+}
+function resetJ(){fitTemplate(findBox(composite()))}
+function hit(p){
+  if(!J||!$('#sb').checked)return null;
+  const R=20*W/ov.getBoundingClientRect().width;let best=null,bd=R;
+  for(const i of IDX){const d=Math.hypot(J[i].x-p.x,J[i].y-p.y);if(d<bd){bd=d;best=i}}
+  if(best==null){const c=bodyC();if(Math.hypot(c.x-p.x,c.y-p.y)<R*1.3)best='B'}
+  return best;
+}
+function drawOv(){
+  ox.clearRect(0,0,W,H);
+  if(!J||!$('#sb').checked)return;
+  const u=W/ov.getBoundingClientRect().width;
+  ox.lineWidth=3*u;ox.strokeStyle='rgba(95,211,184,.9)';
+  for(const[a,b]of LINES){ox.beginPath();ox.moveTo(J[a].x,J[a].y);ox.lineTo(J[b].x,J[b].y);ox.stroke()}
+  for(const i of IDX){ox.beginPath();ox.arc(J[i].x,J[i].y,6*u,0,7);ox.fillStyle=i%2?'#ff7a7a':'#6aa8ff';ox.fill();ox.strokeStyle='#fff';ox.lineWidth=1.5*u;ox.stroke()}
+  const c=bodyC(),r=9*u;ox.beginPath();ox.moveTo(c.x,c.y-r);ox.lineTo(c.x+r,c.y);ox.lineTo(c.x,c.y+r);ox.lineTo(c.x-r,c.y);ox.closePath();
+  ox.fillStyle='#ffd166';ox.fill();ox.strokeStyle='#fff';ox.lineWidth=1.5*u;ox.stroke();
+}
+$('#sb').onchange=drawOv;
+new ResizeObserver(drawOv).observe($('#rv'));
+
+/* ---------- ポーズ推定 (MediaPipe Pose + 手描き向け前処理) ---------- */
+const lum=(d,i)=>d[i]*.3+d[i+1]*.59+d[i+2]*.11;
+function composite(){const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.drawImage(bg,0,0);x.drawImage(ink,0,0);return c}
+function findBox(c){
+  const d=c.getContext('2d').getImageData(0,0,W,H).data;let x0=W,y0=H,x1=-1,y1=-1;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(lum(d,(y*W+x)*4)<170){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+  return x1-x0<20||y1-y0<20?null:{x0,y0,x1,y1};
+}
+function cropTo(c,b){
+  const px=(b.x1-b.x0)*.12,py=(b.y1-b.y0)*.08;
+  const sx=Math.max(0,b.x0-px),sy=Math.max(0,b.y0-py),sw=Math.min(W,b.x1+px)-sx,sh=Math.min(H,b.y1+py)-sy,k=640/Math.max(sw,sh);
+  const o=document.createElement('canvas');o.width=Math.round(sw*k);o.height=Math.round(sh*k);
+  o.getContext('2d').drawImage(c,sx,sy,sw,sh,0,0,o.width,o.height);
+  return{cv:o,sx,sy,sw,sh};
+}
+function dilate(m,w,h,r){
+  const t=new Uint8Array(w*h),o=new Uint8Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(m[y*w+x])for(let k=Math.max(0,x-r);k<=Math.min(w-1,x+r);k++)t[y*w+k]=1;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(t[y*w+x])for(let k=Math.max(0,y-r);k<=Math.min(h-1,y+r);k++)o[k*w+x]=1;
+  return o;
+}
+// 線画→太線 / シルエット / 肌色塗り（閉じた輪郭の内側を塗る）に変換して人物検出しやすくする
+function variant(cv,mode,r){
+  const w=cv.width,h=cv.height,N=w*h,d=cv.getContext('2d').getImageData(0,0,w,h).data;
+  const m=new Uint8Array(N);for(let i=0;i<N;i++)m[i]=lum(d,i*4)<170?1:0;
+  const dm=dilate(m,w,h,r);
+  let inside=dm;
+  if(mode!=='bold'){
+    const bgv=new Uint8Array(N),st=new Int32Array(N);let sp=0;
+    const push=i=>{if(!dm[i]&&!bgv[i]){bgv[i]=1;st[sp++]=i}};
+    for(let x=0;x<w;x++){push(x);push((h-1)*w+x)}for(let y=0;y<h;y++){push(y*w);push(y*w+w-1)}
+    while(sp){const i=st[--sp],x=i%w;if(x>0)push(i-1);if(x<w-1)push(i+1);if(i>=w)push(i-w);if(i<N-w)push(i+w)}
+    inside=new Uint8Array(N);for(let i=0;i<N;i++)inside[i]=bgv[i]?0:1;
+  }
+  const f=mode==='sil'?[70,70,70]:[232,196,168];
+  const o=document.createElement('canvas');o.width=w;o.height=h;
+  const x=o.getContext('2d'),id=x.createImageData(w,h),q=id.data;
+  for(let i=0;i<N;i++){
+    let c;
+    if(mode==='bold')c=dm[i]?[20,20,20]:[255,255,255];
+    else c=m[i]?[20,20,20]:inside[i]?f:[255,255,255];
+    q[i*4]=c[0];q[i*4+1]=c[1];q[i*4+2]=c[2];q[i*4+3]=255;
+  }
+  x.putImageData(id,0,0);return o;
+}
+let pose=null,rs=null;
+async function getPose(){
+  if(pose)return pose;
+  pose=new Pose({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/'+f});
+  pose.setOptions({modelComplexity:2,smoothLandmarks:false,minDetectionConfidence:.15,minTrackingConfidence:.15});
+  pose.onResults(r=>rs&&rs(r));
+  await pose.initialize();return pose;
+}
+const sendImg=(p,cv)=>new Promise((ok,ng)=>{rs=ok;p.send({image:cv}).catch(ng)});
+/* ---------- シルエットフィット（線画・ラフ絵向け。AIに頼らず輪郭の内側に人体モデルを当てはめる） ---------- */
+function silMask(cv){
+  const w=cv.width,h=cv.height,N=w*h,d=cv.getContext('2d').getImageData(0,0,w,h).data;
+  const m=new Uint8Array(N);let white=0;
+  for(let i=0;i<N;i++){const l=lum(d,i*4);m[i]=l<170?1:0;if(l>215)white++}
+  let res=null;
+  for(const r of[8,14,22]){
+    const dm=dilate(m,w,h,r),bgv=new Uint8Array(N),st=new Int32Array(N);let sp=0;
+    const push=i=>{if(!dm[i]&&!bgv[i]){bgv[i]=1;st[sp++]=i}};
+    for(let x=0;x<w;x++){push(x);push((h-1)*w+x)}for(let y=0;y<h;y++){push(y*w);push(y*w+w-1)}
+    while(sp){const i=st[--sp],x=i%w;if(x>0)push(i-1);if(x<w-1)push(i+1);if(i>=w)push(i-w);if(i<N-w)push(i+w)}
+    const inv=new Uint8Array(N);let cnt=0;for(let i=0;i<N;i++){inv[i]=bgv[i]?1:0}
+    const er=dilate(inv,w,h,Math.round(r*.8)),ins=new Uint8Array(N);   // 膨らませた分だけ戻す
+    for(let i=0;i<N;i++){ins[i]=er[i]?0:1;cnt+=ins[i]}
+    let bx0=w,bx1=-1,by0=h,by1=-1;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(ins[y*w+x]){if(x<bx0)bx0=x;if(x>bx1)bx1=x;if(y<by0)by0=y;if(y>by1)by1=y}
+    const fill=cnt/Math.max(1,(bx1-bx0+1)*(by1-by0+1));   // 枠線で囲まれた絵などは、ほぼ長方形で塗りつぶされるので除外
+    res={mask:ins,w,h,frac:cnt/N,white:white/N,ok:cnt/N>.05&&cnt/N<.8&&fill<.8};
+    if(res.ok)break;
+  }
+  return res.ok?res:null;
+}
+const BK=5; // グリッド分解能
+function toGrid(sm){
+  const Gw=Math.ceil(sm.w/BK),Gh=Math.ceil(sm.h/BK),M=new Uint8Array(Gw*Gh);
+  for(let gy=0;gy<Gh;gy++)for(let gx=0;gx<Gw;gx++){let c=0;
+    for(let y=gy*BK;y<Math.min(sm.h,gy*BK+BK);y++)for(let x=gx*BK;x<Math.min(sm.w,gx*BK+BK);x++)c+=sm.mask[y*sm.w+x];
+    M[gy*Gw+gx]=c>=BK*BK/2?1:0}
+  return{M,Gw,Gh};
+}
+// 点: 0鼻 1左肩 2右肩 3左肘 4右肘 5左手首 6右手首 7左腰 8右腰 9左膝 10右膝 11左足首 12右足首
+const LIM=[[1,3,5,'ua','fa'],[2,4,6,'ua','fa'],[7,9,11,'th','sh'],[8,10,12,'th','sh']];
+const SUB={1:[3,5],3:[5],2:[4,6],4:[6],7:[9,11],9:[11],8:[10,12],10:[12],0:[]};
+const RAD={ua:.11,fa:.085,th:.15,sh:.105},LRNG={ua:[.5,1.25],fa:[.4,1.15],th:[.75,1.7],sh:[.75,1.7]};
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function makeFitter(M,Gw,Gh){
+  let sumM=0;for(const v of M)sumM+=v;
+  const out=new Uint8Array(Gw*Gh);let PR=null;
+  function cost(P,m){
+    out.fill(0);let n=0,inter=0;
+    const sM={x:(P[1].x+P[2].x)/2,y:(P[1].y+P[2].y)/2},hM={x:(P[7].x+P[8].x)/2,y:(P[7].y+P[8].y)/2};
+    const T=Math.max(4,dist(sM,hM));
+    const cap=(ax,ay,bx,by,r)=>{
+      const x0=Math.max(0,Math.floor(Math.min(ax,bx)-r)),x1=Math.min(Gw-1,Math.ceil(Math.max(ax,bx)+r));
+      const y0=Math.max(0,Math.floor(Math.min(ay,by)-r)),y1=Math.min(Gh-1,Math.ceil(Math.max(ay,by)+r));
+      const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy||1e-6,r2=r*r;
+      for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+        let t=((x-ax)*dx+(y-ay)*dy)/l2;t=t<0?0:t>1?1:t;
+        const ex=ax+t*dx-x,ey=ay+t*dy-y;
+        if(ex*ex+ey*ey<=r2){const i=y*Gw+x;if(!out[i]){out[i]=1;n++;if(M[i])inter++}}
+      }
+    };
+    const sw=dist(P[1],P[2]),hw=dist(P[7],P[8]);
+    cap(sM.x,sM.y,hM.x,hM.y,Math.max(.2*T,(sw+hw)/4));
+    cap(P[0].x,P[0].y,P[0].x,P[0].y,.27*T);cap(sM.x,sM.y,P[0].x,P[0].y,.1*T);
+    for(const[a,b,c,u,f]of LIM){cap(P[a].x,P[a].y,P[b].x,P[b].y,RAD[u]*T*m);cap(P[b].x,P[b].y,P[c].x,P[c].y,RAD[f]*T*m)}
+    const iou=inter/(n+sumM-inter||1);
+    let pen=0;const q=v=>v*v;
+    for(const[a,b,c,u,f]of LIM){
+      const l1=dist(P[a],P[b])/T,l2=dist(P[b],P[c])/T,[a1,b1]=LRNG[u],[a2,b2]=LRNG[f];
+      pen+=2*(q(Math.max(0,a1-l1))+q(Math.max(0,l1-b1))+q(Math.max(0,a2-l2))+q(Math.max(0,l2-b2)));
+    }
+    for(const k of[0,2]){const A=LIM[k],B=LIM[k+1];
+      pen+=.15*(q(dist(P[A[0]],P[A[1]])-dist(P[B[0]],P[B[1]]))+q(dist(P[A[1]],P[A[2]])-dist(P[B[1]],P[B[2]])))/(T*T)}
+    pen+=5*Math.max(0,.5*T-(hM.y-sM.y))/T+3*Math.max(0,P[0].y-(sM.y-.2*T))/T;
+    pen+=3*(q(Math.max(0,.5-sw/T))+q(Math.max(0,sw/T-1.4))+q(Math.max(0,.3-hw/T))+q(Math.max(0,hw/T-1.1)));
+    for(const[l,r,w]of[[1,2,3],[7,8,3],[3,4,1.5],[5,6,1.5],[9,10,1.5],[11,12,1.5]])pen+=w*Math.max(0,P[r].x-P[l].x)/T;   // 左右が入れ替わる・交差する姿勢を避ける
+    if(PR)for(let k=1;k<13;k++)pen+=.02*dist(P[k],PR[k])/Gh;   // 輪郭だけでは決まらない部分は標準姿勢に寄せる
+    return{c:-iou+pen,iou};
+  }
+  const rnd=()=>(Math.random()+Math.random()+Math.random()-1.5)*2;
+  function climb(P,m,iters,s0,s1){
+    let cur=cost(P,m).c;
+    for(let it=0;it<iters;it++){
+      const sg=s0+(s1-s0)*it/iters,k=(Math.random()*13)|0,dx=rnd()*sg,dy=rnd()*sg;
+      const ids=Math.random()<.5?[k,...(SUB[k]||[])]:[k],old=ids.map(i=>P[i]);
+      ids.forEach(i=>P[i]={x:P[i].x+dx,y:P[i].y+dy});
+      const c=cost(P,m).c;if(c<cur)cur=c;else ids.forEach((i,j)=>P[i]=old[j]);
+    }
+  }
+  function sweep(P,m){
+    const DEFL={ua:.9,fa:.8,th:1.15,sh:1.1};
+    for(const[a,b,c,u,f]of LIM){
+      const sM={x:(P[1].x+P[2].x)/2,y:(P[1].y+P[2].y)/2},hM={x:(P[7].x+P[8].x)/2,y:(P[7].y+P[8].y)/2},T=Math.max(4,dist(sM,hM));
+      const cl=(v,[lo,hi])=>Math.min(hi*T,Math.max(lo*T,v));
+      const L1=cl(dist(P[a],P[b]),LRNG[u])||DEFL[u]*T,L2=cl(dist(P[b],P[c]),LRNG[f])||DEFL[f]*T;
+      let best=null,bc=Infinity;const sb=P[b],sc=P[c];
+      for(let i=0;i<24;i++)for(let j=0;j<24;j++){
+        const t1=i*Math.PI/12,t2=j*Math.PI/12;
+        const e={x:P[a].x+L1*Math.cos(t1),y:P[a].y+L1*Math.sin(t1)};
+        P[b]=e;P[c]={x:e.x+L2*Math.cos(t2),y:e.y+L2*Math.sin(t2)};
+        const cc=cost(P,1).c;if(cc<bc){bc=cc;best=[P[b],P[c]]}
+      }
+      P[b]=best?best[0]:sb;P[c]=best?best[1]:sc;
+    }
+  }
+  function template(){
+    let x0=Gw,x1=-1,y0=Gh,y1=-1;
+    for(let y=0;y<Gh;y++)for(let x=0;x<Gw;x++)if(M[y*Gw+x]){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+    const h=y1-y0,xs=[];
+    for(let y=Math.round(y0+.3*h);y<=Math.round(y0+.45*h);y++)for(let x=0;x<Gw;x++)if(M[y*Gw+x])xs.push(x);
+    xs.sort((a,b)=>a-b);const cx=xs.length?xs[xs.length>>1]:(x0+x1)/2;
+    const pt=(dx,fy)=>({x:cx+dx*h,y:y0+fy*h});
+    return[pt(0,.08),pt(.115,.19),pt(-.115,.19),pt(.15,.34),pt(-.15,.34),pt(.16,.48),pt(-.16,.48),
+      pt(.07,.5),pt(-.07,.5),pt(.08,.74),pt(-.08,.74),pt(.08,.96),pt(-.08,.96)];
+  }
+  function fit(){
+    let best=null;const P0=template(),h=Gh;PR=P0;
+    for(const m of[1,.55]){
+      const P=P0.map(p=>({...p}));
+      climb(P,m,600,.05*h,.01*h);sweep(P,m);climb(P,m,1500,.07*h,.01*h);sweep(P,m);climb(P,m,2500,.04*h,.004*h);
+      const c=cost(P,m);if(!best||c.c<best.c)best={P,m,c:c.c,iou:c.iou};
+    }
+    return best;
+  }
+  const score=P=>{const a=cost(P,1),b=cost(P,.55);return Math.max(a.iou,b.iou)};
+  return{fit,score};
+}
+
+/* ---------- 推定の本体 ---------- */
+async function mlEstimate(cv,sx,sy,sw,sh){
+  const p=await getPose();
+  const NM={raw:'そのまま',bold:'線を太く',sil:'シルエット化',skin:'肌色塗り'};
+  const TRIES=[['raw',0,.35],['bold',3,.35],['raw',0,0],['bold',2,0],['skin',12,.35],['sil',12,.35]];
+  let best=null;
+  for(const[mode,r,f]of TRIES){
+    status(`AIで推定中…（${NM[mode]}${f?'・余白つき':''}）`);
+    let src=mode==='raw'?cv:variant(cv,mode,r);
+    if(f){const pc=document.createElement('canvas');pc.width=Math.round(src.width*(1+2*f));pc.height=Math.round(src.height*(1+2*f));
+      const x=pc.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,pc.width,pc.height);x.drawImage(src,(pc.width-src.width)/2,(pc.height-src.height)/2);src=pc}
+    p.reset();
+    const res=await sendImg(p,src);
+    if(!res.poseLandmarks)continue;
+    const Lm=res.poseLandmarks.map(l=>({x:l.x*(1+2*f)-f,y:l.y*(1+2*f)-f,visibility:l.visibility})),ys=CORE.map(i=>Lm[i].y);
+    const ext=Math.max(...ys)-Math.min(...ys);
+    const sc=CORE.reduce((a,i)=>a+(Lm[i].visibility??0),0)/CORE.length*Math.min(1,ext/.6);
+    if(ext<.45)continue;
+    if(!best||sc>best.sc)best={sc,res,mode,Lm};
+    if(sc>.8)break;
+  }
+  if(!best)return null;
+  const wl=best.res.poseWorldLandmarks,Jm={};
+  const Lq=best.Lm;
+  for(const i of CORE)Jm[i]={x:sx+Lq[i].x*sw,y:sy+Lq[i].y*sh,z:wl?wl[i].z:0};
+  for(const[t,a,b]of[[19,17,19],[20,18,20]])Jm[t]={x:sx+(Lq[a].x+Lq[b].x)/2*sw,y:sy+(Lq[a].y+Lq[b].y)/2*sh,z:wl?(wl[a].z+wl[b].z)/2:0};   // 手の向き＝手首→指の付け根
+  return{J:Jm,sc:best.sc,name:'AI('+NM[best.mode]+')'};
+}
+const P13=[0,11,12,13,14,15,16,23,24,25,26,27,28];
+$('#est').onclick=async()=>{
+  const b=$('#est');b.disabled=true;showErr('');
+  try{
+    const comp=composite(),box=findBox(comp),mode=$('#em').value;
+    if(!box){status('絵が見つかりません。先にラフを描くか画像を読み込んでください。');return}
+    const {cv,sx,sy,sw,sh}=cropTo(comp,box),kx=sw/cv.width,ky=sh/cv.height;
+    let ml=null,fit=null,sil=null,grid=null;
+    if(mode!=='sil'){
+      status('推定中…（初回はモデルの読込に時間がかかります）');
+      try{ml=await mlEstimate(cv,sx,sy,sw,sh)}catch(e){console.warn(e);if(mode==='ai')throw e}
+    }
+    if(mode!=='ai'){
+      status('シルエットを解析してフィット中…');await new Promise(r=>setTimeout(r,30));
+      sil=silMask(cv);
+      if(sil&&(mode==='sil'||sil.white>.5)){
+        grid=toGrid(sil);const F=makeFitter(grid.M,grid.Gw,grid.Gh);
+        fit=F.fit();fit.F=F;
+      }
+    }
+    let pick=null,label='';
+    if(ml&&fit){
+      const Pm=P13.map(i=>({x:(ml.J[i].x-sx)/kx/BK,y:(ml.J[i].y-sy)/ky/BK}));
+      const iouMl=fit.F.score(Pm);
+      pick=(ml.sc>=.6&&iouMl>=fit.iou-.08)?'ml':'fit';
+      label=pick==='ml'?`${ml.name} / 輪郭一致 ${(iouMl*100)|0}%`:`シルエットフィット / 輪郭一致 ${(fit.iou*100)|0}%（AIより輪郭に合っていたため）`;
+    }else if(ml){pick='ml';label=ml.name+' / 信頼度 '+((ml.sc*100)|0)+'%'}
+    else if(fit){pick='fit';label=`シルエットフィット / 輪郭一致 ${(fit.iou*100)|0}%`}
+    $('#sb').checked=true;
+    if(!pick){fitTemplate(box);status('自動では骨格を検出できなかったため、標準骨格を置きました。「骨格を編集」で関節をドラッグして合わせてください。');return}
+    if(pick==='ml')J=ml.J;
+    else{
+      const g=i=>({x:sx+(fit.P[i].x+.5)*BK*kx,y:sy+(fit.P[i].y+.5)*BK*ky});
+      const nose=g(0),T=Math.hypot((fit.P[1].x+fit.P[2].x-fit.P[7].x-fit.P[8].x)/2,(fit.P[1].y+fit.P[2].y-fit.P[7].y-fit.P[8].y)/2)*BK*ky;
+      J={};P13.forEach((id,i)=>{J[id]={...g(i),z:0}});
+      J[0].z=DEF[0][2];
+      J[7]={x:nose.x+.15*T,y:nose.y-.03*T,z:DEF[7][2]};J[8]={x:nose.x-.15*T,y:nose.y-.03*T,z:DEF[8][2]};
+      J[31]={x:J[27].x,y:J[27].y+.15*T,z:DEF[31][2]};J[32]={x:J[28].x,y:J[28].y+.15*T,z:DEF[32][2]};
+      for(const[t,w,e]of[[19,15,13],[20,16,14]])J[t]={x:J[w].x+(J[w].x-J[e].x)*.3,y:J[w].y+(J[w].y-J[e].y)*.3,z:0};   // 手先は前腕の延長に置く
+    }
+    clearManual();      // 画像から推定したポーズを優先（3Dで調整した分は破棄）
+    setScale();drawOv();applyPose();
+    status(`推定しました（${label}）。ずれた関節は「骨格を編集」で直せます。`);
+  }catch(e){console.error(e);status('推定に失敗しました');showErr('推定エラー: '+(e&&e.message||e))}
+  finally{b.disabled=false}
+};
+
+/* ---------- 骨格 → VRMポーズ ---------- */
+function basis(x,y){
+  x=x.clone().normalize();const z=new V().crossVectors(x,y).normalize();y=new V().crossVectors(z,x).normalize();
+  return new Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,z));
+}
+function frameQ(hm){
+  const Q0=new Q(),mode=$('#co').value;
+  if(mode==='auto'){const r=hm.normalizedHumanBonesRoot;r.updateWorldMatrix(true,false);r.getWorldQuaternion(Q0)}
+  else if(mode==='v0')Q0.setFromAxisAngle(new V(0,1,0),Math.PI);
+  return Q0;
+}
+function applyPose(){
+  if(!vrm||!J)return;
+  const hm=vrm.humanoid,N=n=>hm.getNormalizedBoneNode(n),zs=+$('#zs').value;
+  for(const k in hm.humanBones){const n=N(k);n&&n.quaternion.identity()}
+  const mid=(a,b)=>({x:(J[a].x+J[b].x)/2,y:(J[a].y+J[b].y)/2});
+  const s2=mid(11,12),h2=mid(23,24);
+  const k=.5/torsoRef;
+  const P=i=>new V(J[i].x*k,-J[i].y*k,-J[i].z*zs);
+  const dir=(a,b)=>P(b).sub(P(a)).normalize();
+  // VRM0.xは読込時にシーンを180°回すため、正規化ボーンの基準軸も回っている。基準姿勢Q0で共役変換して向きを合わせる
+  const Q0=frameQ(hm);
+  const Q0i=Q0.clone().invert();
+  const set=(n,w,par)=>{const b=N(n);if(b)b.quaternion.copy(Q0i.clone().multiply(par.clone().invert()).multiply(w).multiply(Q0))};
+  const rest=(n,def)=>{const b=N(n);return b&&b.position.lengthSq()>0?b.position.clone().applyQuaternion(Q0).normalize():def};
+  const from=(r,t)=>new Q().setFromUnitVectors(r,t);
+  const I=new Q();
+
+  const sM=P(11).add(P(12)).multiplyScalar(.5),hM=P(23).add(P(24)).multiplyScalar(.5);
+  const up=sM.clone().sub(hM);
+  const qT=basis(P(11).sub(P(12)),up),qH=basis(P(23).sub(P(24)),up),qS=qH.clone().slerp(qT,.5);
+  set('hips',qH,I);set('spine',qS,qH);set('chest',qT,qS);
+
+  const eM=P(7).add(P(8)).multiplyScalar(.5);
+  const qHd=basis(P(7).sub(P(8)),eM.clone().sub(sM)),qN=qT.clone().slerp(qHd,.5);
+  set('neck',qN,qT);set('head',qHd,qN);
+
+  for(const[s,sh,el,wr,def]of[['left',11,13,15,new V(1,0,0)],['right',12,14,16,new V(-1,0,0)]]){
+    const qU=from(rest(s+'LowerArm',def),dir(sh,el));set(s+'UpperArm',qU,qT);
+    const qL=from(rest(s+'Hand',def),dir(el,wr));set(s+'LowerArm',qL,qU);
+    const tip=s==='left'?19:20;
+    if(J[tip]&&P(tip).distanceTo(P(wr))>1e-3){      // 手首→指先の向きで手を傾ける
+      const mp=N(s+'MiddleProximal'),rh=mp&&mp.position.lengthSq()>0?mp.position.clone().applyQuaternion(Q0).normalize():def;
+      set(s+'Hand',from(rh,dir(wr,tip)),qL);
+    }
+  }
+  for(const[s,u,l,a,f]of[['left',23,25,27,31],['right',24,26,28,32]]){
+    const dn=new V(0,-1,0);
+    const qU=from(rest(s+'LowerLeg',dn),dir(u,l));set(s+'UpperLeg',qU,qH);
+    const qL=from(rest(s+'Foot',dn),dir(l,a));set(s+'LowerLeg',qL,qU);
+    const qF=from(rest(s+'Toes',new V(0,-.4,1).normalize()),dir(a,f));set(s+'Foot',qF,qL);
+  }
+  applyHands();
+  applyOffsets(hm,Q0);
+}
+/* ---------- 指（グーチョキパー） ---------- */
+const FB={thumb:['Metacarpal','Proximal','Distal'],index:['Proximal','Intermediate','Distal'],middle:['Proximal','Intermediate','Distal'],ring:['Proximal','Intermediate','Distal'],little:['Proximal','Intermediate','Distal']};
+const FST=[15,25,30],FF=[85,100,70];
+const GES={
+  relax:{thumb:[5,8,8],index:[12,15,10],middle:[16,20,12],ring:[20,24,14],little:[24,28,16]},
+  open:{},
+  fist:{thumb:FST,index:FF,middle:FF,ring:FF,little:[85,95,70]},
+  peace:{thumb:FST,index:[0,0,0],middle:[0,0,0],ring:FF,little:[85,95,70]},
+  point:{thumb:FST,index:[0,0,0],middle:FF,ring:FF,little:[85,95,70]},
+  thumbs:{thumb:[0,0,0],index:FF,middle:FF,ring:FF,little:[85,95,70]}
+};
+function applyHands(){
+  if(!vrm)return;const hm=vrm.humanoid,g0=new V(0,-1,0);
+  for(const side of['left','right']){
+    const g=GES[$('#h'+side).value]||GES.relax;
+    for(const f in FB){
+      const nm=FB[f],ref=hm.getNormalizedBoneNode(side+f[0].toUpperCase()+f.slice(1)+nm[1]);
+      if(!ref)continue;
+      let d=ref.position.clone().normalize(),ax=new V().crossVectors(d,g0);
+      if(ax.lengthSq()<1e-4)ax.set(0,0,1);ax.normalize();
+      nm.forEach((n,k)=>{
+        const b=hm.getNormalizedBoneNode(side+f[0].toUpperCase()+f.slice(1)+n);
+        if(b)b.quaternion.setFromAxisAngle(ax,(g[f]?.[k]??0)*Math.PI/180);
+      });
+    }
+  }
+}
+$('#zs').oninput=applyPose;$('#co').onchange=applyPose;
+
+/* ---------- 関節の微調整（前後・左右・ひねり）と腰の位置 ---------- */
+const BL=[];
+const addB=(n,jp,t,kids,def,grp)=>BL.push({n,jp,t,kids,def:new V(...def),grp});
+[['head','頭'],['neck','首'],['upperChest','上胸'],['chest','胸'],['spine','腹'],['hips','腰']].forEach(([n,jp],i,a)=>
+  addB(n,jp,'b',{head:[],neck:['head'],upperChest:['neck'],chest:['upperChest','neck'],spine:['chest'],hips:['spine']}[n],[0,1,0],'体'));
+for(const[s0,sj,sx]of[['left','左',1],['right','右',-1]]){
+  addB(s0+'Shoulder',sj+'肩','a',[s0+'UpperArm'],[sx,0,0],sj+'腕');addB(s0+'UpperArm',sj+'上腕','a',[s0+'LowerArm'],[sx,0,0],sj+'腕');
+  addB(s0+'LowerArm',sj+'前腕','a',[s0+'Hand'],[sx,0,0],sj+'腕');addB(s0+'Hand',sj+'手首','a',[s0+'MiddleProximal',s0+'IndexProximal'],[sx,0,0],sj+'腕');
+  addB(s0+'UpperLeg',sj+'太もも','l',[s0+'LowerLeg'],[0,-1,0],sj+'脚');addB(s0+'LowerLeg',sj+'すね','l',[s0+'Foot'],[0,-1,0],sj+'脚');
+  addB(s0+'Foot',sj+'足首','l',[s0+'Toes'],[0,-.4,1],sj+'脚');addB(s0+'Toes',sj+'つま先','l',[],[0,0,1],sj+'脚');
+}
+const OFF={},HP={x:0,y:0,z:0};let selB=null;
+const BONE=n=>BL.find(b=>b.n===n);
+function boneDir(b,hm,Q0){
+  for(const k of b.kids){const c=hm.getNormalizedBoneNode(k);if(c&&c.position.lengthSq()>0)return c.position.clone().applyQuaternion(Q0).normalize()}
+  return b.def.clone().normalize();
+}
+function axesOf(b,hm,Q0){
+  const d=boneDir(b,hm,Q0),up=new V(0,1,0);
+  const e1=new V().crossVectors(d,new V(0,0,1));if(e1.lengthSq()<1e-3)e1.set(1,0,0);e1.normalize();
+  let as=b.t==='a'?new V().crossVectors(d,up):new V().crossVectors(d,new V(1,0,0));
+  if(as.lengthSq()<1e-3)as.set(0,0,1);
+  as.addScaledVector(e1,-as.dot(e1));if(as.lengthSq()<1e-6)as=new V().crossVectors(d,e1);
+  return{e1,as:as.normalize(),d};
+}
+function offsetQuat(b,o,hm,Q0){            // 前後・左右・ひねり(度) → ボーン局所の回転
+  const{e1,as,d}=axesOf(b,hm,Q0),r=Math.PI/180;
+  const R=new Q().setFromAxisAngle(e1,o.a*r).multiply(new Q().setFromAxisAngle(as,o.b*r)).multiply(new Q().setFromAxisAngle(d,o.c*r));
+  return Q0.clone().invert().multiply(R).multiply(Q0);
+}
+function decomposeOff(b,hm,Q0,R){           // ワールド回転R → 前後・左右・ひねり(度)
+  const{e1,as,d}=axesOf(b,hm,Q0),e3=new V().crossVectors(e1,as),sg=e3.dot(d)<0?-1:1;
+  const B=new THREE.Matrix4().makeBasis(e1,as,e3),M=B.clone().transpose().multiply(new THREE.Matrix4().makeRotationFromQuaternion(R)).multiply(B).elements;
+  const m=(r,c)=>M[c*4+r],k=180/Math.PI;
+  return{a:Math.atan2(-m(1,2),m(2,2))*k,b:Math.asin(Math.max(-1,Math.min(1,m(0,2))))*k,c:Math.atan2(-m(0,1),m(0,0))*k*sg};
+}
+function applyOffsets(hm,Q0){
+  const Q0i=Q0.clone().invert(),hip=hm.getNormalizedBoneNode('hips');
+  if(hip&&restHips)hip.position.copy(restHips).add(new V(HP.x,HP.y,HP.z).multiplyScalar(.01).applyQuaternion(Q0i));
+  for(const b of BL){
+    const o=OFF[b.n];if(!o||!(o.a||o.b||o.c))continue;
+    const node=hm.getNormalizedBoneNode(b.n);if(!node)continue;
+    node.quaternion.multiply(offsetQuat(b,o,hm,Q0));   // その関節自身の軸で回す（親が動いても一緒に付いてくる）
+  }
+}
+const LAB={b:['前後（おじぎ）','左右（傾け）','ひねり'],a:['前後','上下','ひねり'],l:['前後（＋で前）','左右（開き）','ひねり']};
+const CNT=n=>n.startsWith('left')?'right'+n.slice(4):n.startsWith('right')?'left'+n.slice(5):null;
+function selectBone(n){
+  selB=n;const b=BONE(n);if(!b)return;
+  document.querySelectorAll('#bl button').forEach(x=>x.classList.toggle('on',x.dataset.n===n));
+  document.querySelectorAll('.mk').forEach(x=>x.classList.toggle('sel',x.dataset.n===n));
+  $('#bn').textContent='選択中: '+b.jp;
+  const o=OFF[n]||{a:0,b:0,c:0};
+  ['a','b','c'].forEach((k,i)=>{$('#bs'+k+' span').textContent=LAB[b.t][i];$('#bs'+k+' input[type=range]').value=o[k];$('#bs'+k+' .nm').value=o[k]});
+}
+function setOff(k,v){
+  if(!selB)return;v=Math.max(-180,Math.min(180,+v||0));
+  (OFF[selB]=OFF[selB]||{a:0,b:0,c:0})[k]=v;
+  const c=$('#bm').checked?CNT(selB):null;
+  if(c&&BONE(c)){const m=k==='a'?1:k==='b'?(BONE(selB).t==='a'?1:-1):-1;(OFF[c]=OFF[c]||{a:0,b:0,c:0})[k]=v*m}   // 左右対称に動かす
+  $('#bsa input[type=range]').value=OFF[selB].a;$('#bsb input[type=range]').value=OFF[selB].b;$('#bsc input[type=range]').value=OFF[selB].c;
+  $('#bsa .nm').value=OFF[selB].a;$('#bsb .nm').value=OFF[selB].b;$('#bsc .nm').value=OFF[selB].c;
+  applyPose();
+}
+function buildBones(){
+  const hm=vrm.humanoid,have=BL.filter(b=>hm.getNormalizedBoneNode(b.n));
+  const bp=$('#bp'),groups=[...new Set(have.map(b=>b.grp))];
+  bp.innerHTML='<h4>関節調整（モデル上の●でも選べます）</h4><div id="bl"></div><h4 id="bn">関節を選んでください</h4>'+
+   ['a','b','c'].map(k=>`<div class="row" id="bs${k}"><span></span><input type="range" min="-180" max="180" step="1" value="0"><input class="nm" type="number" min="-180" max="180" step="1" value="0"></div>`).join('')+
+   `<label><input id="bm" type="checkbox"> 左右同時に動かす（スライダー・●ドラッグ共通）</label><br><label><input id="bk" type="checkbox" checked> モデル上に●を表示</label>
+    <div class="grid" style="margin-top:4px"><button id="br">この関節の調整値を0に</button><button id="ba">調整値を全て0に</button></div>
+    <div class="gl" style="margin-top:4px">調整は離した時点で右の骨格に反映され、スライダーは0に戻ります（続けて動かせます）。「骨格を初期化」で3Dも完全に初期化されます。</div>
+    <h4>腰の位置（cm）— 座るときは上下をマイナスに</h4>
+    ${[['y','上下'],['z','前後'],['x','左右']].map(([k,l])=>`<div class="row" id="hp${k}"><span>${l}</span><input type="range" min="-80" max="80" step="1" value="${HP[k]}"><input class="nm" type="number" step="1" value="${HP[k]}"></div>`).join('')}`;
+  const bl=$('#bl');
+  for(const g of groups){
+    bl.insertAdjacentHTML('beforeend',`<div class="gl">${g}</div>`);
+    for(const b of have.filter(x=>x.grp===g)){const e=document.createElement('button');e.textContent=b.jp;e.dataset.n=b.n;e.onclick=()=>selectBone(b.n);bl.appendChild(e)}
+  }
+  ['a','b','c'].forEach(k=>{
+    const r=$('#bs'+k+' input[type=range]'),n=$('#bs'+k+' .nm');
+    r.oninput=()=>setOff(k,r.value);n.oninput=()=>setOff(k,n.value);
+    r.onchange=n.onchange=()=>syncFrom3D();      // 離した時点で右の骨格に反映
+  });
+  ['x','y','z'].forEach(k=>{
+    const r=$('#hp'+k+' input[type=range]'),n=$('#hp'+k+' .nm');
+    const f=v=>{HP[k]=Math.max(-80,Math.min(80,+v||0));r.value=n.value=HP[k];applyPose()};r.oninput=()=>f(r.value);n.oninput=()=>f(n.value);
+  });
+  $('#br').onclick=()=>{if(!selB)return;delete OFF[selB];const c=$('#bm').checked?CNT(selB):null;if(c)delete OFF[c];selectBone(selB);applyPose()};
+  $('#ba').onclick=()=>{for(const k in OFF)delete OFF[k];HP.x=HP.y=HP.z=0;buildBones();if(selB)selectBone(selB);applyPose()};
+  $('#bk').onchange=()=>$('#mk').style.display=$('#bk').checked?'block':'none';
+  // 3Dビュー上の●
+  const mk=$('#mk');mk.innerHTML='';
+  const els=have.map(b=>{const e=document.createElement('button');e.className='mk '+(b.n.startsWith('left')?'':b.n.startsWith('right')?'r':'c');
+    e.dataset.n=b.n;e.title=b.jp+'（ドラッグで動かせます）';e.style.touchAction='none';mk.appendChild(e);
+    e.onpointerdown=ev=>{ev.stopPropagation();ev.preventDefault();e.setPointerCapture(ev.pointerId);dragM={b,x:ev.clientX,y:ev.clientY,on:false,st:null}};
+    e.onpointermove=ev=>{if(!dragM||dragM.b!==b)return;
+      if(!dragM.on){if(Math.hypot(ev.clientX-dragM.x,ev.clientY-dragM.y)<4)return;dragM.on=true;dragM.st=dragStart(b)}
+      if(dragM.st)dragMove(dragM.st,ev)};
+    e.onpointerup=e.onpointercancel=ev=>{const d=dragM;dragM=null;if(!d||d.b!==b)return;
+      if(!d.on){selectBone(b.n);$('#bp').style.display='block'}
+      else if(d.st)dragEnd(d.st)};
+    return{b,e}});
+  const v=new V();
+  updateMarkers=()=>{
+    if(!vrm||$('#mk').style.display==='none')return;
+    const cv=renderer.domElement,w=cv.clientWidth,h=cv.clientHeight;
+    for(const{b,e}of els){
+      const raw=vrm.humanoid.getRawBoneNode(b.n);if(!raw){e.style.display='none';continue}
+      raw.getWorldPosition(v);v.project(camera);
+      if(v.z>1){e.style.display='none';continue}
+      e.style.display='block';e.style.left=((v.x*.5+.5)*w)+'px';e.style.top=((-v.y*.5+.5)*h)+'px';
+    }
+  };
+  if(selB&&BONE(selB))selectBone(selB);
+}
+/* ---------- 3Dでの調整を右の骨格へ反映（二重がけ防止：反映後は調整値を0に戻す） ---------- */
+function rigM(node,root){
+  const m=new THREE.Matrix4(),t=new THREE.Matrix4(),one=new V(1,1,1);
+  for(let o=node;o&&o!==root;o=o.parent){t.compose(o.position,o.quaternion,one);m.premultiply(t)}
+  return m;
+}
+function physNode(hm,Q0,n){      // 正規化ボーンの位置・向きを「正面が+Z」の座標に直して返す
+  const nd=hm.getNormalizedBoneNode(n);if(!nd)return null;
+  const M=rigM(nd,hm.normalizedHumanBonesRoot);
+  return{p:new V().setFromMatrixPosition(M).applyQuaternion(Q0),q:Q0.clone().multiply(new Q().setFromRotationMatrix(M)).multiply(Q0.clone().invert())};
+}
+function syncFrom3D(){
+  if(!vrm||!J)return;
+  const hm=vrm.humanoid,Q0=frameQ(hm),S={};
+  for(const n of['head','leftUpperArm','rightUpperArm','leftLowerArm','rightLowerArm','leftHand','rightHand','leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg','leftFoot','rightFoot']){
+    S[n]=physNode(hm,Q0,n);if(!S[n])return;      // 手足のボーンが足りないモデルは対象外
+  }
+  const zsEl=$('#zs');if(+zsEl.value<.05)zsEl.value=1;const zs=+zsEl.value;
+  const torsoEdited=BL.some(b=>b.t==='b'&&OFF[b.n]&&(OFF[b.n].a||OFF[b.n].b||OFF[b.n].c));   // 胴・首・頭を3Dで動かしたか
+  const hM=S.leftUpperLeg.p.clone().add(S.rightUpperLeg.p).multiplyScalar(.5),sM=S.leftUpperArm.p.clone().add(S.rightUpperArm.p).multiplyScalar(.5);
+  const pm=torsoRef/TMrest,zk=(.5/TMrest)/zs;     // 尺度は固定（体を傾けても骨格が縮まない）
+  // 基準点からの差だけで関節を置く（動かしていない部分の骨格は変わらない）
+  const rel=(id,aJ,aP,p)=>{J[id]={x:aJ.x+(p.x-aP.x)*pm,y:aJ.y-(p.y-aP.y)*pm,z:aJ.z-(p.z-aP.z)*zk}};
+  if(torsoEdited){
+    const hmJ={x:(J[23].x+J[24].x)/2,y:(J[23].y+J[24].y)/2,z:(J[23].z+J[24].z)/2};
+    rel(23,hmJ,hM,S.leftUpperLeg.p);rel(24,hmJ,hM,S.rightUpperLeg.p);rel(11,hmJ,hM,S.leftUpperArm.p);rel(12,hmJ,hM,S.rightUpperArm.p);
+  }
+  const L=new V(1,0,0),U=new V(0,1,0),F=new V(0,0,1);
+  rel(13,J[11],S.leftUpperArm.p,S.leftLowerArm.p);rel(14,J[12],S.rightUpperArm.p,S.rightLowerArm.p);
+  rel(15,J[13],S.leftLowerArm.p,S.leftHand.p);rel(16,J[14],S.rightLowerArm.p,S.rightHand.p);
+  rel(25,J[23],S.leftUpperLeg.p,S.leftLowerLeg.p);rel(26,J[24],S.rightUpperLeg.p,S.rightLowerLeg.p);
+  rel(27,J[25],S.leftLowerLeg.p,S.leftFoot.p);rel(28,J[26],S.rightLowerLeg.p,S.rightFoot.p);
+  for(const[id,side,hd,an]of[[31,'left',S.leftFoot,27],[32,'right',S.rightFoot,28]]){
+    const t=physNode(hm,Q0,side+'Toes');rel(id,J[an],hd.p,t?t.p:hd.p.clone().add(new V(0,-.3,1).normalize().applyQuaternion(hd.q).multiplyScalar(.12)));
+  }
+  for(const[id,side,w,e,an]of[[19,'left',S.leftHand,S.leftLowerArm,15],[20,'right',S.rightHand,S.rightLowerArm,16]]){
+    const f=physNode(hm,Q0,side+'MiddleProximal')||physNode(hm,Q0,side+'IndexProximal');
+    rel(id,J[an],w.p,f?f.p:w.p.clone().add(w.p.clone().sub(e.p).multiplyScalar(.35)));
+  }
+  const up=U.clone().applyQuaternion(S.head.q),left=L.clone().applyQuaternion(S.head.q),fwd=F.clone().applyQuaternion(S.head.q);
+  const eM=sM.clone().addScaledVector(up,.22),sMJ={x:(J[11].x+J[12].x)/2,y:(J[11].y+J[12].y)/2,z:(J[11].z+J[12].z)/2};   // 頭の向きを耳の位置で表す
+  rel(7,sMJ,sM,eM.clone().addScaledVector(left,.08));rel(8,sMJ,sM,eM.clone().addScaledVector(left,-.08));rel(0,sMJ,sM,eM.clone().addScaledVector(fwd,.1));
+  for(const b of BL){      // 反映済みの角度を0へ。手首・つま先のひねりだけは骨格で表せないので残す（他は位置に反映済み）
+    const o=OFF[b.n];if(!o)continue;o.a=0;o.b=0;if(!/(Hand|Toes)$/.test(b.n))o.c=0;if(!o.c)delete OFF[b.n];
+  }
+  drawOv();applyPose();if(selB)selectBone(selB);
+}
+function clearManual(){for(const k in OFF)delete OFF[k];HP.x=HP.y=HP.z=0;if(vrm)buildBones()}
+function fullReset(){
+  clearManual();
+  const hl=$('#hleft'),hr=$('#hright');if(hl&&hr)hl.value=hr.value='relax';
+  const em=vrm&&vrm.expressionManager;if(em)for(const n of Object.keys(em.expressionMap))em.setValue(n,0);
+  if(vrm)buildPanel();
+  resetJ();
+  status('骨格と3Dモデルを初期状態に戻しました（ポーズ・腰の位置・手のかたち・表情）。');
+}
+$('#rs').onclick=fullReset;
+
+/* ---------- ●のドラッグで関節を動かす（親の関節を回して追従。腰は移動） ---------- */
+let dragM=null;
+const PIVOT={head:['neck'],neck:['upperChest','chest'],upperChest:['chest'],chest:['spine'],spine:['hips'],
+  leftShoulder:['upperChest','chest'],rightShoulder:['upperChest','chest'],
+  leftUpperArm:['leftShoulder','upperChest','chest'],rightUpperArm:['rightShoulder','upperChest','chest'],
+  leftLowerArm:['leftUpperArm'],rightLowerArm:['rightUpperArm'],leftHand:['leftLowerArm'],rightHand:['rightLowerArm'],
+  leftUpperLeg:['hips'],rightUpperLeg:['hips'],leftLowerLeg:['leftUpperLeg'],rightLowerLeg:['rightUpperLeg'],
+  leftFoot:['leftLowerLeg'],rightFoot:['rightLowerLeg'],leftToes:['leftFoot'],rightToes:['rightFoot']};
+const rc=new THREE.Raycaster(),pln=new THREE.Plane(),ndc=new THREE.Vector2();
+function planePoint(ev,pj){
+  const r=renderer.domElement.getBoundingClientRect();ndc.set((ev.clientX-r.left)/r.width*2-1,-((ev.clientY-r.top)/r.height)*2+1);
+  rc.setFromCamera(ndc,camera);pln.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new V()),pj);
+  return rc.ray.intersectPlane(pln,new V());
+}
+function dragStart(b){
+  const hm=vrm.humanoid,Q0=frameQ(hm),wp=n=>hm.getRawBoneNode(n).getWorldPosition(new V());
+  const pj=wp(b.n);
+  if(b.n==='hips')return{kind:'move',pj,hp:{...HP},b};
+  const pv=(PIVOT[b.n]||[]).find(n=>BONE(n)&&hm.getNormalizedBoneNode(n)&&hm.getRawBoneNode(n));
+  if(!pv){status('この関節は●ドラッグに対応していません。スライダーで調整してください。');return null}
+  const pb=BONE(pv),node=hm.getNormalizedBoneNode(pv),o0={a:0,b:0,c:0,...(OFF[pv]||{})};
+  node.parent.updateWorldMatrix(true,false);
+  const Pw=node.parent.getWorldQuaternion(new Q()),Qo0=offsetQuat(pb,o0,hm,Q0);
+  return{kind:'rot',b,pb,pv,hm,Q0,pj,pp:wp(pv),Pw,Qo0,qPose:node.quaternion.clone().multiply(Qo0.clone().invert())};
+}
+function dragMove(st,ev){
+  const T=planePoint(ev,st.pj);if(!T)return;
+  if(st.kind==='move'){
+    const d=T.clone().sub(st.pj).multiplyScalar(100),c=v=>Math.max(-80,Math.min(80,Math.round(v)));
+    HP.x=c(st.hp.x+d.x);HP.y=c(st.hp.y+d.y);HP.z=c(st.hp.z+d.z);
+    for(const k of['x','y','z']){const r=$('#hp'+k+' input[type=range]'),n=$('#hp'+k+' .nm');if(r)r.value=n.value=HP[k]}
+    applyPose();return;
+  }
+  const u=st.pj.clone().sub(st.pp);
+  if(u.length()<.14)T.sub(st.pj).multiplyScalar(u.length()/.14).add(st.pj);   // 首など短い骨は感度を下げる
+  const w=T.clone().sub(st.pp);if(u.lengthSq()<1e-8||w.lengthSq()<1e-8)return;
+  const R=new Q().setFromUnitVectors(u.normalize(),w.normalize());
+  const Dl=st.Pw.clone().invert().multiply(R).multiply(st.Pw);                 // 親の座標系での回転
+  const Qn=st.qPose.clone().invert().multiply(Dl).multiply(st.qPose).multiply(st.Qo0);
+  const Rw=st.Q0.clone().multiply(Qn).multiply(st.Q0.clone().invert());
+  const o=decomposeOff(st.pb,st.hm,st.Q0,Rw);OFF[st.pv]=o;
+  const c=$('#bm').checked?CNT(st.pv):null;
+  if(c&&BONE(c))OFF[c]={a:o.a,b:o.b*(st.pb.t==='a'?1:-1),c:-o.c};
+  applyPose();
+  if(selB===st.pv)selectBone(st.pv);
+}
+function dragEnd(st){
+  if(st.kind==='rot'){syncFrom3D();selectBone(st.pv);status(`${st.pb.jp}を回して「${st.b.jp}」を動かしました。細かい角度は左のスライダーで調整できます。`)}
+  else{selectBone('hips');status('腰の位置を動かしました。')}
+}
+$('#bpb').onclick=()=>{const f=$('#bp');f.style.display=f.style.display==='block'?'none':'block'};
+$('#bp').addEventListener('wheel',e=>e.stopPropagation());
+
+/* ---------- ポーズ書き出し (.vrma = VRM Animation 1.0, 1ポーズ) ---------- */
+const VRM_PRESET=['happy','angry','sad','relaxed','surprised','aa','ih','ou','ee','oh','blink','blinkLeft','blinkRight'];
+function exportVRMA(){
+  if(!vrm){status('先にVRMを読み込んでください。');return}
+  const hm=vrm.humanoid,Q0=frameQ(hm),Q0i=Q0.clone().invert();
+  const names=Object.keys(hm.humanBones).filter(n=>hm.getNormalizedBoneNode(n));
+  const byObj=new Map(names.map(n=>[hm.getNormalizedBoneNode(n),n])),idx={},nodes=[],kids={},roots=[];
+  names.forEach((n,i)=>{idx[n]=i;nodes.push({name:n})});
+  for(const n of names){
+    const o=hm.getNormalizedBoneNode(n);let p=o.parent,pn=null;
+    while(p){if(byObj.has(p)){pn=byObj.get(p);break}p=p.parent}
+    if(pn)(kids[pn]=kids[pn]||[]).push(idx[n]);else roots.push(idx[n]);
+    const t=((n==='hips'&&restHips)?restHips:o.position).clone().applyQuaternion(Q0);nodes[idx[n]].translation=[t.x,t.y,t.z];   // VRM1座標（+Z正面）に統一
+  }
+  for(const n in kids)nodes[idx[n]].children=kids[n];
+  const bufs=[],views=[],accs=[],samplers=[],channels=[];
+  const acc=(arr,type,minmax)=>{
+    const f=new Float32Array(arr);views.push({buffer:0,byteOffset:bufs.reduce((a,b)=>a+b.byteLength,0),byteLength:f.byteLength});bufs.push(f);
+    const o={bufferView:views.length-1,componentType:5126,count:arr.length/{SCALAR:1,VEC3:3,VEC4:4}[type],type};if(minmax)Object.assign(o,minmax);
+    accs.push(o);return accs.length-1;
+  };
+  const tIn=acc([0,1],'SCALAR',{min:[0],max:[1]});
+  const track=(node,path,vals)=>{samplers.push({input:tIn,output:acc([...vals,...vals],vals.length===4?'VEC4':'VEC3'),interpolation:'LINEAR'});channels.push({sampler:samplers.length-1,target:{node,path}})};
+  for(const n of names){
+    const q=Q0.clone().multiply(hm.getNormalizedBoneNode(n).quaternion).multiply(Q0i);
+    track(idx[n],'rotation',[q.x,q.y,q.z,q.w]);
+  }
+  const hp=hm.getNormalizedBoneNode('hips').position.clone().applyQuaternion(Q0);track(idx.hips,'translation',[hp.x,hp.y,hp.z]);   // 腰の位置（座りなど）
+  const ext={specVersion:'1.0',humanoid:{humanBones:Object.fromEntries(names.map(n=>[n,{node:idx[n]}]))}};
+  const em=vrm.expressionManager;
+  if(em){
+    const ex={preset:{},custom:{}};
+    for(const n of Object.keys(em.expressionMap)){
+      const v=em.getValue(n);if(!(v>.001)||/^look|^neutral$/.test(n))continue;
+      nodes.push({name:n,translation:[v,0,0]});const i=nodes.length-1;roots.push(i);
+      (VRM_PRESET.includes(n)?ex.preset:ex.custom)[n]={node:i};track(i,'translation',[v,0,0]);
+    }
+    if(Object.keys(ex.preset).length||Object.keys(ex.custom).length)ext.expressions=ex;
+  }
+  const json={asset:{version:'2.0',generator:'VRM Pose Studio'},extensionsUsed:['VRMC_vrm_animation'],extensions:{VRMC_vrm_animation:ext},
+    scene:0,scenes:[{nodes:roots}],nodes,animations:[{name:'pose',samplers,channels}],accessors:accs,bufferViews:views,
+    buffers:[{byteLength:bufs.reduce((a,b)=>a+b.byteLength,0)}]};
+  const enc=new TextEncoder();let jb=enc.encode(JSON.stringify(json));
+  const jpad=(4-jb.length%4)%4,jchunk=new Uint8Array(jb.length+jpad).fill(0x20);jchunk.set(jb);
+  const binLen=json.buffers[0].byteLength,bin=new Uint8Array(binLen);let off=0;for(const f of bufs){bin.set(new Uint8Array(f.buffer),off);off+=f.byteLength}
+  const total=12+8+jchunk.length+8+binLen,out=new ArrayBuffer(total),dv=new DataView(out),u8=new Uint8Array(out);
+  dv.setUint32(0,0x46546C67,true);dv.setUint32(4,2,true);dv.setUint32(8,total,true);
+  dv.setUint32(12,jchunk.length,true);dv.setUint32(16,0x4E4F534A,true);u8.set(jchunk,20);
+  const bo=20+jchunk.length;dv.setUint32(bo,binLen,true);dv.setUint32(bo+4,0x004E4942,true);u8.set(bin,bo+8);
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'application/octet-stream'}));
+  a.download='pose_'+Date.now()+'.vrma';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  status(`ポーズを .vrma で書き出しました（${names.length}ボーン${ext.expressions?'・表情つき':''}）。`);
+}
+$('#ex').onclick=exportVRMA;
+
+/* ---------- 表情・手のパネル ---------- */
+const JP={neutral:'通常',happy:'笑顔',angry:'怒り',sad:'悲しみ',relaxed:'穏やか',surprised:'驚き',blink:'まばたき',blinkLeft:'左目閉じ',blinkRight:'右目閉じ',aa:'あ',ih:'い',ou:'う',ee:'え',oh:'お'};
+const EMO=['happy','angry','sad','relaxed','surprised'];
+function buildPanel(){
+  const fp=$('#fp'),em=vrm&&vrm.expressionManager;
+  const gs=[['relax','自然'],['open','パー'],['fist','グー'],['peace','チョキ'],['point','指差し'],['thumbs','サムズアップ']];
+  const hsel=(id,l,def)=>`<div class="row"><span>${l}</span><select id="${id}" style="flex:1">${gs.map(([v,t])=>`<option value="${v}"${v===def?' selected':''}>${t}</option>`).join('')}</select></div>`;
+  const keep={l:$('#hleft')?.value,r:$('#hright')?.value};
+  fp.innerHTML='<h4>手のかたち</h4>'+hsel('hleft','左手',keep.l||'relax')+hsel('hright','右手',keep.r||'relax');
+  $('#hleft').onchange=$('#hright').onchange=applyPose;
+  if(!em){fp.insertAdjacentHTML('beforeend','<h4>表情</h4><div>このモデルには表情データがありません。</div>');return}
+  const names=Object.keys(em.expressionMap).filter(n=>!/^look/.test(n)&&n!=='neutral');
+  const sl={};
+  fp.insertAdjacentHTML('beforeend','<h4>表情</h4><div class="grid" id="eb"></div><h4>細かい調整</h4><div id="es"></div>');
+  const setAll=(n,v)=>{em.setValue(n,v);if(sl[n])sl[n].value=v};
+  const reset=document.createElement('button');reset.textContent='通常';reset.onclick=()=>names.forEach(n=>setAll(n,0));$('#eb').appendChild(reset);
+  for(const n of EMO.filter(n=>names.includes(n))){
+    const b=document.createElement('button');b.textContent=JP[n];
+    b.onclick=()=>{EMO.forEach(e=>names.includes(e)&&setAll(e,0));setAll(n,1)};$('#eb').appendChild(b);
+  }
+  for(const n of names){
+    const r=document.createElement('div');r.className='row';
+    r.innerHTML=`<span>${JP[n]||n}</span><input type="range" min="0" max="1" step=".01" value="${em.getValue(n)||0}">`;
+    const inp=r.querySelector('input');sl[n]=inp;inp.oninput=()=>em.setValue(n,+inp.value);$('#es').appendChild(r);
+  }
+}
+$('#fpb').onclick=()=>{const f=$('#fp');f.style.display=f.style.display==='block'?'none':'block'};
+$('#fp').addEventListener('wheel',e=>e.stopPropagation());
+
+/* ---------- 向きスライダー ---------- */
+function setAngles(){
+  const az=+$('#az').value*Math.PI/180,el=+$('#el').value*Math.PI/180;
+  const d=camera.position.distanceTo(controls.target)||camD,t=controls.target;
+  camera.up.set(0,1,0);
+  camera.position.set(t.x+d*Math.sin(az)*Math.cos(el),t.y+d*Math.sin(el),t.z+d*Math.cos(az)*Math.cos(el));
+  camera.lookAt(t);controls.update();$('#azv').textContent=Math.round(az*180/Math.PI);$('#elv').textContent=Math.round(el*180/Math.PI);
+}
+$('#az').oninput=$('#el').oninput=setAngles;
+controls.addEventListener('change',()=>{     // マウス・タッチで回したらスライダーも追従
+  const o=camera.position.clone().sub(controls.target),L=o.length()||1;
+  const az=((Math.atan2(o.x,o.z)*180/Math.PI)+360)%360,el=Math.asin(Math.max(-1,Math.min(1,o.y/L)))*180/Math.PI;
+  $('#az').value=az;$('#el').value=el;$('#azv').textContent=Math.round(az);$('#elv').textContent=Math.round(el);
+});
+
+/* ---------- ドラッグ&ドロップ（ウィンドウのどこでもOK、拡張子で振り分け） ---------- */
+addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy'});
+addEventListener('drop',e=>{
+  e.preventDefault();
+  const fs=[...(e.dataTransfer?.files||[])];
+  for(const f of fs){
+    if(/\.(vrm|glb)$/i.test(f.name))loadVRM(f);
+    else if(/^image\//.test(f.type)||/\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name))loadImg(f);
+    else showErr('未対応のファイルです: '+f.name);
+  }
+});
+
+layout();resize();resetJ();
+</script>
+</body>
+</html>
